@@ -94,6 +94,7 @@ GIN_MODE=release TOKEN=<YOUR_TOKEN> ./llmio
 |------|------|--------|------|
 | `TOKEN` | 控制台登录与 `/openai` `/anthropic` `/gemini` `/v1` 等 API 鉴权凭证 | 无 | 公网访问必填 |
 | `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | 是否允许管理令牌 `TOKEN` 直接用于推理入口 | `true` | 未设置时保持既有行为；设为 `false` 后推理入口必须使用 AuthKey。显式空值或无法解析的值按 `false` 处理并记录 Error 日志。`TOKEN` 为空时此项不提供保护 |
+| `LLMIO_TRUSTED_PROXIES` | 可信反向代理的 IP 或 CIDR，逗号分隔 | `127.0.0.1/32,::1/128` | `none` 表示不信任任何代理。拒绝 `0.0.0.0/0` 与 `::/0`；非法条目回退回环默认并记录 Error 日志 |
 | `GIN_MODE` | 控制 Gin 运行模式 | `debug` | 线上请设置为 `release` 获得最佳性能 |
 | `LLMIO_SERVER_PORT` | 服务监听端口 | `7070` | 服务监听端口 |
 | `TZ` | 时区设置，用于日志与任务调度 | 宿主机默认值 | 建议在容器环境中显式指定，如 `Asia/Shanghai` |
@@ -400,6 +401,17 @@ export ANTHROPIC_AUTH_TOKEN=<YOUR_TOKEN>
 export GEMINI_API_KEY=<YOUR_TOKEN>
 ```
 > **注意**：`/v1/*` 路径为兼容性保留，建议使用新的供应商特定路径。
+
+### 客户端 IP 与可信代理
+
+LLMIO 先根据连接来源解析客户端 IP，仅当来源属于可信代理时才读取 `X-Forwarded-For` / `X-Real-IP`：
+
+- 默认只信任回环地址（`127.0.0.1/32`、`::1/128`）。运行在其他容器、虚拟机或主机上的反向代理必须通过 `LLMIO_TRUSTED_PROXIES` 显式配置 CIDR（例如 `172.18.0.0/16`），否则其转发头会被忽略，客户端身份会变成代理地址。
+- 直连公网来源不受信：直连客户端伪造的 `X-Forwarded-For` 会被忽略。
+- 多级代理时，从右向左解析 `X-Forwarded-For`，取第一个不受信的地址。
+- 反向代理必须追加真实客户端地址（Nginx 使用 `X-Forwarded-For $proxy_add_x_forwarded_for`，Caddy 默认追加），并建议设置 `X-Real-IP`。
+- 多行 `X-Forwarded-For` 与 `X-Real-IP` 会在日志与限流之前合并，保证访问日志、`ChatLog` 与失败鉴权限流使用同一份客户端 IP。
+- `LLMIO_TRUSTED_PROXIES=none` 表示不信任任何代理。`0.0.0.0/0`、`::/0` 等所有地址网段会被拒绝；非法条目回退回环默认并记录 Error 日志。
 
 ## 截图
 

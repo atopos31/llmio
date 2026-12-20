@@ -96,6 +96,7 @@ The service will create `./db/llmio.db` in the current directory as the SQLite p
 |---|---|---|---|
 | `TOKEN` | Console login and API auth for `/openai` `/anthropic` `/gemini` `/v1` | None | Required for public access |
 | `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | Whether the console `TOKEN` is accepted by inference endpoints | `true` | Unset keeps the existing behavior. Set to `false` to require an AuthKey for inference; empty or unparseable values are treated as `false` and logged as an error. Inactive when `TOKEN` is empty |
+| `LLMIO_TRUSTED_PROXIES` | Comma-separated IPs or CIDRs of trusted reverse proxies | `127.0.0.1/32,::1/128` | `none` trusts no proxy. `0.0.0.0/0` and `::/0` are rejected; invalid entries fall back to loopback only with an error log |
 | `GIN_MODE` | Gin runtime mode | `debug` | Use `release` in production |
 | `LLMIO_SERVER_PORT` | Server listen port | `7070` | Service listen port |
 | `TZ` | Timezone for logs and scheduling | Host default | Recommend explicit setting in containers (e.g. `Asia/Shanghai`) |
@@ -490,6 +491,17 @@ export ANTHROPIC_AUTH_TOKEN=<YOUR_TOKEN>
 export GEMINI_API_KEY=<YOUR_TOKEN>
 ```
 > **Note**: `/v1/*` paths are kept for compatibility. Prefer the provider‑specific routes.
+
+### Client IP and trusted proxies
+
+LLMIO resolves the client IP from the connection source and, only when that source is a trusted proxy, from `X-Forwarded-For` / `X-Real-IP`:
+
+- Default trust is loopback only (`127.0.0.1/32`, `::1/128`). A reverse proxy running in another container, VM, or host must be listed explicitly with `LLMIO_TRUSTED_PROXIES` (for example `172.18.0.0/16`); otherwise its forwarding headers are ignored and the proxy address becomes the client identity.
+- Direct public clients are never trusted: a forged `X-Forwarded-For` from an untrusted source is ignored.
+- With multiple proxy hops, LLMIO walks `X-Forwarded-For` from right to left and uses the first address that is not a trusted proxy.
+- The reverse proxy must append the real client address (`X-Forwarded-For $proxy_add_x_forwarded_for` in Nginx; Caddy appends it by default) and should set `X-Real-IP`.
+- Multi-line `X-Forwarded-For` and `X-Real-IP` headers are merged before logging and rate limiting so the access log, `ChatLog`, and authentication rate limit share the same client IP.
+- Use `LLMIO_TRUSTED_PROXIES=none` to trust no proxy at all. All-address ranges (`0.0.0.0/0`, `::/0`) are rejected; invalid entries fall back to loopback with an error log.
 
 ## Screenshots
 

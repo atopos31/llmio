@@ -123,6 +123,7 @@ TOKEN=<TOKEN> GIN_MODE=release ./llmio
 |---|---|---|---|
 | `TOKEN` | 控制台登录与 API 鉴权令牌 | 空 | 公网部署必须设置。为空时管理接口和聊天接口不校验令牌。 |
 | `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | 是否允许 `TOKEN` 直接用于推理入口 | `true` | 设为 `false` 后推理入口必须使用 AuthKey；空值或无法解析的值按 `false` 处理并记录 Error 日志。 |
+| `LLMIO_TRUSTED_PROXIES` | 可信反向代理的 IP 或 CIDR | `127.0.0.1/32,::1/128` | 逗号分隔；`none` 表示不信任任何代理。远程或容器反向代理必须显式配置。拒绝 `0.0.0.0/0`、`::/0`，非法条目回退回环默认并记录 Error 日志。 |
 | `GIN_MODE` | Gin 运行模式 | `debug` | 生产环境设为 `release`。 |
 | `LLMIO_SERVER_PORT` | 服务监听端口 | `7070` | 只改监听端口，不改变容器映射。 |
 | `TZ` | 时区 | 宿主机默认 | 影响日志时间、定时清理与峰谷计费的工作日判定。容器中建议显式设置。 |
@@ -191,6 +192,19 @@ llmio.example.com {
 ```
 
 `flush_interval -1` 让 Caddy 立即转发流式响应。
+
+### 真实客户端地址
+
+反向代理必须把真实客户端地址追加到转发头，LLMIO 才能为访问日志、`ChatLog` 与失败鉴权限流识别同一个客户端：
+
+- Nginx 使用 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` 与 `proxy_set_header X-Real-IP $remote_addr;`。`$proxy_add_x_forwarded_for` 会保留已有链并追加直连来源。
+- Caddy 的 `reverse_proxy` 默认追加 `X-Forwarded-For`；如需 `X-Real-IP` 可显式设置 `header_up X-Real-IP {remote_host}`。
+- 远程或容器反向代理（Docker 网桥、Kubernetes Ingress、另一台主机）不在回环地址上，必须在 `LLMIO_TRUSTED_PROXIES` 中显式配置其 IP 或 CIDR；否则 LLMIO 不信任其转发头，客户端身份会退化为代理地址。
+- 直连公网来源不受信：客户端直接发送的 `X-Forwarded-For` 会被忽略。
+- 多级代理按信任链从右向左取第一个不受信的地址。
+- 不要配置 `0.0.0.0/0` 或 `::/0`，它们会被拒绝并回退回环默认。
+- 不要信任未受控的代理地址，否则客户端可以伪造转发头绕过基于 IP 的限流。
+- 多行 `X-Forwarded-For` / `X-Real-IP` 会合并成单行后交给 Gin 统一解析。
 
 ## 数据、备份与恢复
 

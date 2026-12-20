@@ -128,6 +128,7 @@ All routes are defined in `main.go`. Three provider-specific groups (`/openai`, 
 | Variable | Description | Default |
 |---|---|---|
 | `TOKEN` | Auth token for API and console login | (required) |
+| `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | Allow `TOKEN` on inference endpoints; invalid or empty values are treated as `false` | `true` |
 | `GIN_MODE` | Gin runtime mode (`debug`/`release`) | `debug` |
 | `LLMIO_SERVER_PORT` | Server listen port | `7070` |
 | `TZ` | Timezone for logs/scheduling | Host default |

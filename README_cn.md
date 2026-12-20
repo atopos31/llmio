@@ -93,6 +93,7 @@ GIN_MODE=release TOKEN=<YOUR_TOKEN> ./llmio
 | 变量 | 说明 | 默认值 | 备注 |
 |------|------|--------|------|
 | `TOKEN` | 控制台登录与 `/openai` `/anthropic` `/gemini` `/v1` 等 API 鉴权凭证 | 无 | 公网访问必填 |
+| `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | 是否允许管理令牌 `TOKEN` 直接用于推理入口 | `true` | 未设置时保持既有行为；设为 `false` 后推理入口必须使用 AuthKey。显式空值或无法解析的值按 `false` 处理并记录 Error 日志。`TOKEN` 为空时此项不提供保护 |
 | `GIN_MODE` | 控制 Gin 运行模式 | `debug` | 线上请设置为 `release` 获得最佳性能 |
 | `LLMIO_SERVER_PORT` | 服务监听端口 | `7070` | 服务监听端口 |
 | `TZ` | 时区设置，用于日志与任务调度 | 宿主机默认值 | 建议在容器环境中显式指定，如 `Asia/Shanghai` |
@@ -377,6 +378,18 @@ curl -H "Authorization: Bearer YOUR_TOKEN" http://localhost:7070/anthropic/v1/me
 ```bash
 curl -H "x-goog-api-key: YOUR_TOKEN" http://localhost:7070/gemini/v1beta/models
 ```
+
+#### 4. 管理令牌与推理凭据
+
+`TOKEN` 是控制台与管理接口令牌。默认情况下它也允许用于推理入口并拥有全部模型权限。设置 `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE=false` 可分离两者：
+
+- `/api/*` 继续使用 `TOKEN`。
+- `/openai/*`、`/anthropic/*`、`/gemini/*` 与 `/v1/*` 必须使用控制台创建的 AuthKey。
+- 用 `TOKEN` 请求推理入口会返回 401，文案为 `Invalid token. If this is the console TOKEN, create an AuthKey in the console and use it for inference.`。不存在的 AuthKey 与已停用的 AuthKey 返回相同文案；已过期的 AuthKey 仍返回 `Token has expired`。
+- 与管理令牌同值的 AuthKey 按管理令牌处理。
+- 数据库取消、忙或其他错误仍返回 503/500，管理令牌不会绕过数据库错误。
+- 显式空值或无法解析的值按 `false` 处理，并在启动时记录 Error 日志，配置错误时失败关闭。
+- `TOKEN` 为空时所有端点允许未鉴权访问，本节的鉴权保护与 `/api` 限流均不生效。
 
 对于cc或者codex, 使用如下环境变量接入鉴权
 ```bash

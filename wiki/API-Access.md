@@ -83,9 +83,11 @@ x-goog-api-key: <TOKEN 或 AuthKey>
 
 ### Token 与 AuthKey
 
-- `TOKEN` 是部署时设置的管理员令牌，允许全部模型。
+- `TOKEN` 是部署时设置的管理员令牌，默认允许直接用于推理并拥有全部模型权限。
+- 设置 `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE=false` 后，`TOKEN` 只用于 `/api/*`；推理入口必须使用 AuthKey。此时用 `TOKEN` 请求推理入口返回 401 与统一提示，不存在的 AuthKey 和已停用 AuthKey 返回相同提示；已过期 AuthKey 仍返回 `Token has expired`。与管理令牌同值的 AuthKey 按管理令牌处理。
 - AuthKey 在控制台「密钥管理」中创建，可以限制模型、设置有效期、控制 IO 记录。
 - 使用 AuthKey 时，模型列表只返回该 Key 允许的模型；请求未授权的模型返回 403。
+- `TOKEN` 为空时所有端点放行，鉴权与 `/api` 失败限流均不提供保护。
 
 ## 模型列表
 

@@ -256,7 +256,7 @@ keyboard focus.
 | `/api/logs/compression/reclaim/policy` | PUT | Set reclamation policy (minimum reclaimable space, check interval) |
 | `/api/logs/compression/vacuum` | POST | Rebuild the whole database (VACUUM) in the background. Rejected before it starts unless free disk is at least 2× the database size, and while another reclamation is running |
 
-All of these require console authentication (`Authorization: Bearer <TOKEN>`). Out-of-range values are
+All of these require console authentication (`X-LLMIO-Admin-Token: <TOKEN>`; `Authorization: Bearer <TOKEN>` is also accepted). Out-of-range values are
 clamped to the accepted range instead of being rejected:
 
 | Parameter | Accepted range | Out-of-range behaviour |
@@ -333,7 +333,7 @@ refresh thread: data is fetched only when a request asks for it. Auto-refresh in
 layer (0–600 seconds, off by default) that does not call upstreams while the page is hidden and refreshes
 immediately when it returns to the foreground.
 
-Admin endpoints (`Authorization: Bearer <TOKEN>`):
+Admin endpoints (`X-LLMIO-Admin-Token: <TOKEN>`, or `Authorization: Bearer <TOKEN>`):
 
 | Path | Method | Description | Write permission |
 |---|---|---|---|
@@ -510,12 +510,46 @@ LLMIO resolves the client IP from the connection source and, only when that sour
 `/api` limits failed authentication attempts per client using a sliding-window log (default: 10 failures per rolling 1 minute). It is mounted only on the `/api` group, before authentication, and does not apply to inference endpoints.
 
 - At most `LLMIO_ADMIN_AUTH_FAIL_LIMIT` failures are accepted in any rolling `LLMIO_ADMIN_AUTH_FAIL_WINDOW`; the next request that carries a non-empty credential receives HTTP 429 with JSON `code: 429`, `Retry-After` set to the ceiling number of seconds until the oldest failure leaves the window (minimum 1), and `Cache-Control: no-store`.
-- Only failed comparisons of a non-empty Bearer credential count. Missing headers, malformed schemes, empty credentials, 401 responses produced by handlers, and 5xx responses do not count. A successful request does not reset the counter.
+- Only failed comparisons of a non-empty credential (`Authorization: Bearer` or `X-LLMIO-Admin-Token`) count. Missing headers, malformed schemes, empty credentials, empty dedicated headers, 401 responses produced by handlers, and 5xx responses do not count. A successful request does not reset the counter.
 - A request without credentials still reaches authentication (it receives the normal 401); it is not answered with 429 by the pre-check.
 - `LLMIO_ADMIN_AUTH_FAIL_LIMIT=0` disables the limit.
 - Client identity uses the resolved Gin `ClientIP`: IPv4 as a single address, IPv6 normalized to its /64 prefix (zone removed).
 - State is held in memory per process: restarts clear it, and multiple instances or replicas count independently. Deployments with multiple replicas should apply rate limiting at the edge or load balancer as well.
 - The startup log prints the effective limit, window, and trusted proxies.
+
+### Management API authentication header
+
+`/api` accepts:
+
+- `X-LLMIO-Admin-Token: <TOKEN>` — raw token value, without the `Bearer` prefix. The web console sends this header.
+- `Authorization: Bearer <TOKEN>` — kept for scripts and older cached frontends.
+
+Rules:
+
+- When `X-LLMIO-Admin-Token` is present, only that header is compared. An empty or wrong value returns 401 and does not fall back to `Authorization`.
+- `/api` 401 responses include `WWW-Authenticate: Bearer realm="llmio"`. Inference endpoints keep their existing 401 responses.
+- A wrong non-empty `X-LLMIO-Admin-Token` counts toward the `/api` failed-auth limit; a missing or empty header does not.
+- CORS preflight allows `X-LLMIO-Admin-Token` (`AllowAllOrigins: true`, `AllowCredentials: false`). CORS is not an authentication boundary.
+
+Compatibility:
+
+- The web console is embedded in the single binary. An older cached console keeps working with `Authorization: Bearer <TOKEN>`.
+- A new console against an older backend does not work because the old backend ignores `X-LLMIO-Admin-Token` and returns 401. During a rolling upgrade of multiple replicas, a request can briefly reach an old backend and receive 401.
+
+Security boundary:
+
+- The console token is still stored in `localStorage`; switching to the dedicated header does not mitigate XSS.
+- Reverse proxies do not log request headers by default. If header logging is enabled, redact `X-LLMIO-Admin-Token` and `Authorization`.
+- The reverse proxy must forward `X-LLMIO-Admin-Token` (Nginx default `proxy_pass_request_headers on`; Caddy forwards request headers by default). See [Deployment](wiki/Deployment.md#真实客户端地址) for examples.
+
+curl acceptance:
+
+```bash
+curl -i http://localhost:7070/api/version -H "X-LLMIO-Admin-Token: $TOKEN"          # 200
+curl -i http://localhost:7070/api/version -H "Authorization: Bearer $TOKEN"         # 200
+curl -i http://localhost:7070/api/version \
+  -H "X-LLMIO-Admin-Token: wrong" -H "Authorization: Bearer $TOKEN"                 # 401 + WWW-Authenticate
+```
 
 ## Screenshots
 

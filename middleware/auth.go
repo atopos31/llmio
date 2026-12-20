@@ -23,6 +23,9 @@ import (
 // 判断自己是否命中了管理令牌。
 const inferenceAdminTokenRejectedMessage = "Invalid token. If this is the console TOKEN, create an AuthKey in the console and use it for inference."
 
+// AdminTokenHeader 是 /api 管理接口的专用令牌请求头，值为原始令牌（不带 Bearer 前缀）。
+const AdminTokenHeader = "X-LLMIO-Admin-Token"
+
 // AuthConfig 是推理入口与 /api 鉴权共用的管理令牌配置。
 // 启动时读取一次，之后保持不变。
 type AuthConfig struct {
@@ -33,38 +36,61 @@ type AuthConfig struct {
 }
 
 // 用于系统数据操作相关鉴权
+//
+// /api 接受两种携带方式：
+//   - X-LLMIO-Admin-Token：专用头，值为原始令牌，不带 Bearer 前缀；存在时只比较该头，
+//     即使为空也不回落 Authorization（新前端使用）。
+//   - Authorization: Bearer：兼容脚本与旧缓存前端。
+//
+// 所有 /api 的 401 都带 WWW-Authenticate: Bearer realm="llmio"。
 func Auth(token string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// 不设置token，则不进行验证
 		if token == "" {
 			return
 		}
+
+		if values := c.Request.Header.Values(AdminTokenHeader); len(values) > 0 {
+			tokenString := values[0]
+			if !secureTokenEqual(tokenString, token) {
+				if tokenString != "" {
+					markAuthFailure(c)
+				}
+				apiUnauthorized(c, "Invalid token")
+				return
+			}
+			return
+		}
+
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
-			common.ErrorWithHttpStatus(c, http.StatusUnauthorized, http.StatusUnauthorized, "Authorization header is missing")
-			c.Abort()
+			apiUnauthorized(c, "Authorization header is missing")
 			return
 		}
 
 		parts := strings.SplitN(authHeader, " ", 2)
 		if !(len(parts) == 2 && parts[0] == "Bearer") {
-			common.ErrorWithHttpStatus(c, http.StatusUnauthorized, http.StatusUnauthorized, "Invalid authorization header")
-			c.Abort()
+			apiUnauthorized(c, "Invalid authorization header")
 			return
 		}
 
 		tokenString := parts[1]
 		if !secureTokenEqual(tokenString, token) {
 			// 只有"凭据非空且比较失败"的 401 计入失败限流；
-			// 空凭据、缺失头、非 Bearer 方案与处理器自身 401 不设置标记。
+			// 空凭据、缺失头、非 Bearer 方案、空专用头与处理器自身 401 不设置标记。
 			if tokenString != "" {
 				markAuthFailure(c)
 			}
-			common.ErrorWithHttpStatus(c, http.StatusUnauthorized, http.StatusUnauthorized, "Invalid token")
-			c.Abort()
+			apiUnauthorized(c, "Invalid token")
 			return
 		}
 	}
+}
+
+func apiUnauthorized(c *gin.Context, message string) {
+	c.Header("WWW-Authenticate", `Bearer realm="llmio"`)
+	common.ErrorWithHttpStatus(c, http.StatusUnauthorized, http.StatusUnauthorized, message)
+	c.Abort()
 }
 
 // secureTokenEqual 先对两侧做 SHA-256 再定长比较。

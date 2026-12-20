@@ -1,6 +1,11 @@
 import { useRef, useState } from "react";
 import { fetchEventSource } from "@microsoft/fetch-event-source";
-import { testModelProvider, type ConnectivityTestResult } from "@/lib/api";
+import {
+  adminAuthHeaders,
+  getRetryAfterSeconds,
+  testModelProvider,
+  type ConnectivityTestResult,
+} from "@/lib/api";
 
 type TestResultState = Record<number, { loading: boolean; result: ConnectivityTestResult | null }>;
 
@@ -72,16 +77,28 @@ export const useModelProviderTesting = () => {
     }));
 
     try {
-      const token = localStorage.getItem("authToken");
       const controller = new AbortController();
       currentControllerRef.current = controller;
 
       await fetchEventSource(`/api/test/react/${id}`, {
         method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        headers: adminAuthHeaders(),
         signal: controller.signal,
+        async onopen(response) {
+          if (response.status === 429) {
+            const seconds = getRetryAfterSeconds(response);
+            const message = seconds
+              ? `请求过于频繁，请在 ${seconds} 秒后重试`
+              : "请求过于频繁，请稍后重试";
+            setReactTestResult((prev) => ({
+              ...prev,
+              loading: false,
+              error: message,
+              success: false,
+            }));
+            throw new Error(message);
+          }
+        },
         onmessage(event) {
           setReactTestResult((prev) => {
             if (event.event === "start") {
@@ -147,7 +164,7 @@ export const useModelProviderTesting = () => {
       setReactTestResult((prev) => ({
         ...prev,
         loading: false,
-        error: "测试失败",
+        error: prev.error ?? "测试失败",
         success: false,
       }));
       console.error(err);

@@ -3,5 +3,9 @@
   "description": "輸入您的存取權杖以存取系統",
   "token_label": "存取權杖",
   "token_placeholder": "輸入您的存取權杖",
-  "submit": "登入"
+  "submit": "登入",
+  "invalid_token": "存取權杖無效",
+  "rate_limited": "失敗次數過多，請在 {{seconds}} 秒後重試",
+  "rate_limited_unknown": "失敗次數過多，請稍後重試",
+  "login_failed": "登入失敗，請檢查服務後重試"
 }

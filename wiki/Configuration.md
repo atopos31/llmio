@@ -62,12 +62,32 @@ LLMIO 的配置分三层：
 
 - 挂载位置：只在 `/api` 分组、`Auth` 之前；推理入口不挂载。
 - 规则：任意滚动 `window` 内最多 `limit` 次失败；已超限且请求携带非空凭据时直接返回 429，不进入认证；缺少凭据的请求继续进入 `Auth`。
-- 计数条件：只有凭据非空且比较失败的 401 计数；缺失头、非 Bearer 方案、空凭据、处理器自身 401、5xx 不计数；成功不重置。
+- 计数条件：只有凭据非空且比较失败的 401 计数（`Authorization: Bearer` 或 `X-LLMIO-Admin-Token`）；缺失头、非 Bearer 方案、空凭据、空专用头、处理器自身 401、5xx 不计数；成功不重置。
 - 429 响应：JSON `code` 为 429，`Retry-After` 为最早失败退出窗口所需秒数向上取整（最小 1），`Cache-Control: no-store`。
 - 客户端身份：IPv4 按单地址；IPv6 去掉 zone 后按 /64 归一化；非法地址归入同一桶。
 - 状态：进程内内存 map + 单个互斥锁，条目上限 4096；新增身份前先清理过期条目，再按最久未见淘汰；使用单调时间。
 - 重启清零；多实例各自计数，多副本部署建议在边缘层同时限流。
 - 启动日志打印生效的 limit、window 与可信代理。
+
+### 管理接口鉴权头
+
+`/api` 支持两种鉴权头：
+
+- `X-LLMIO-Admin-Token: <TOKEN>`：原始令牌，不带 `Bearer ` 前缀；网页控制台使用该头。
+- `Authorization: Bearer <TOKEN>`：兼容脚本与旧缓存前端。
+
+规则：
+
+- 专用头存在时只比较该头，即使为空也返回 401，不回落 `Authorization`。
+- `/api` 的 401 响应带 `WWW-Authenticate: Bearer realm="llmio"`；推理入口 401 不变。
+- 错误的非空专用头计入 `/api` 失败鉴权限流；缺失或空专用头不计数。
+- CORS 预检允许 `X-LLMIO-Admin-Token`，保持 `AllowAllOrigins: true`、`AllowCredentials: false`；CORS 不是鉴权边界。
+
+兼容性与边界：
+
+- 前端资源嵌入单二进制。旧缓存前端仍可用 `Authorization: Bearer <TOKEN>`；新前端配旧后端不可用（旧后端不读取专用头，返回 401）。多副本滚动更新期间可能短暂 401。
+- 控制台令牌仍保存在 `localStorage`，专用头不缓解 XSS。
+- 反向代理默认不记录请求头；启用请求头日志时必须对 `X-LLMIO-Admin-Token` 与 `Authorization` 脱敏，并确保转发专用头。配置示例与 curl 验收见[部署](Deployment#真实客户端地址)。
 
 ## 系统配置页
 

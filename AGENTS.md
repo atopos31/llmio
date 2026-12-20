@@ -36,3 +36,4 @@
 - 分享访问权限时及时轮换 `TOKEN` ，生产部署通过反向代理时确认 TLS 终端配置正确，并对外暴露端口前启用访问控制。
 - 推理凭据与控制台 `TOKEN` 可通过 `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE=false` 分离；关闭后推理只接受 AuthKey，非法或空值按关闭处理。`TOKEN` 为空时鉴权与限流均不生效。
 - `/api` 的失败鉴权默认按客户端限流 10 次/1 分钟；`LLMIO_TRUSTED_PROXIES` 默认只信任回环，远程或容器反代必须显式配置 CIDR，禁止配置 `0.0.0.0/0` 与 `::/0`。
+- `/api` 支持 `X-LLMIO-Admin-Token`（原始令牌，前端使用）与 `Authorization: Bearer`（兼容脚本与旧缓存前端）；专用头存在时不回落 Bearer。CORS 允许该头但不是鉴权边界；专用头不缓解 XSS，令牌仍保存在 `localStorage`。反向代理需转发专用头，记录请求头时对 `X-LLMIO-Admin-Token` 与 `Authorization` 脱敏。

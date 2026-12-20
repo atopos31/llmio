@@ -84,10 +84,21 @@ func main() {
 	setwebui(router)
 
 	token := env.GetWithDefault("TOKEN", "")
+	allowAdminTokenInference := middleware.LoadAllowAdminTokenInference()
+	if token == "" {
+		slog.Warn("TOKEN is not set; management API and inference endpoints are unauthenticated, R1 and R2 protections are inactive")
+	} else {
+		service.WarnIfAdminTokenRegisteredAsAuthKey(context.Background(), token)
+	}
+	authConfig := middleware.AuthConfig{
+		AdminToken:               token,
+		AllowAdminTokenInference: allowAdminTokenInference,
+	}
+	slog.Info("admin token inference policy loaded", "allow_admin_token_inference", allowAdminTokenInference)
 
-	authOpenAI := middleware.AuthOpenAI(token)
-	authAnthropic := middleware.AuthAnthropic(token)
-	authGemini := middleware.AuthGemini(token)
+	authOpenAI := middleware.AuthOpenAI(authConfig)
+	authAnthropic := middleware.AuthAnthropic(authConfig)
+	authGemini := middleware.AuthGemini(authConfig)
 
 	// openai
 	openai := router.Group("/openai")

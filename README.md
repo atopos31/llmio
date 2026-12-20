@@ -95,6 +95,7 @@ The service will create `./db/llmio.db` in the current directory as the SQLite p
 | Variable | Description | Default | Notes |
 |---|---|---|---|
 | `TOKEN` | Console login and API auth for `/openai` `/anthropic` `/gemini` `/v1` | None | Required for public access |
+| `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | Whether the console `TOKEN` is accepted by inference endpoints | `true` | Unset keeps the existing behavior. Set to `false` to require an AuthKey for inference; empty or unparseable values are treated as `false` and logged as an error. Inactive when `TOKEN` is empty |
 | `GIN_MODE` | Gin runtime mode | `debug` | Use `release` in production |
 | `LLMIO_SERVER_PORT` | Server listen port | `7070` | Service listen port |
 | `TZ` | Timezone for logs and scheduling | Host default | Recommend explicit setting in containers (e.g. `Asia/Shanghai`) |
@@ -467,6 +468,18 @@ Applies to `/gemini/v1beta/*` endpoints.
 ```bash
 curl -H "x-goog-api-key: YOUR_TOKEN" http://localhost:7070/gemini/v1beta/models
 ```
+
+#### 4. Admin token and inference credentials
+
+`TOKEN` is the console and management API token. By default it is also accepted by inference endpoints with all model permissions. Set `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE=false` to separate the two:
+
+- `/api/*` continues to use `TOKEN`.
+- `/openai/*`, `/anthropic/*`, `/gemini/*`, and `/v1/*` require an AuthKey created in the console.
+- Presenting `TOKEN` to an inference endpoint returns 401 with `Invalid token. If this is the console TOKEN, create an AuthKey in the console and use it for inference.`. Missing or disabled AuthKeys return the same response; expired AuthKeys return `Token has expired`.
+- An AuthKey whose value equals `TOKEN` is treated as the admin token.
+- Database errors are still returned as 503/500; the admin token does not bypass them.
+- An empty or unparseable value is treated as `false` and logged as an error at startup, so a configuration mistake fails closed.
+- If `TOKEN` is empty, all endpoints allow unauthenticated access; the auth protections described here and in the `/api` rate limit section are inactive.
 
 For claude code or codex, use these environment variables:
 ```bash

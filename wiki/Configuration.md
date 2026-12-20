@@ -15,6 +15,7 @@ LLMIO 的配置分三层：
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `TOKEN` | 空 | 控制台与 API 鉴权令牌。为空时不校验。公网部署必须设置。 |
+| `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | `true` | 是否允许 `TOKEN` 直接用于推理入口。设为 `false` 后推理必须使用 AuthKey；空值或无法解析的值按 `false` 处理并记录 Error 日志。 |
 | `GIN_MODE` | `debug` | 生产环境设为 `release`。 |
 | `LLMIO_SERVER_PORT` | `7070` | 监听端口。 |
 | `TZ` | 宿主机默认 | 影响日志时间、定时任务与峰谷计费。 |
@@ -29,6 +30,19 @@ LLMIO 的配置分三层：
 | `VERCEL` | 空 | Vercel 平台标记，会启用演示数据与临时库路径。 |
 
 详细部署说明见[部署](Deployment)。
+
+### 管理令牌与推理凭据
+
+`TOKEN` 同时用于控制台登录、管理接口与推理入口（默认行为）。需要把管理凭据与推理凭据分开时，设置 `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE=false`：
+
+- `/api/*` 仍使用 `TOKEN`。
+- `/openai/*`、`/anthropic/*`、`/gemini/*`、`/v1/*` 需要控制台创建的 AuthKey。
+- 推理入口收到 `TOKEN`、不存在的 AuthKey 或已停用的 AuthKey 时统一返回 401：`Invalid token. If this is the console TOKEN, create an AuthKey in the console and use it for inference.`；已过期的 AuthKey 仍返回 `Token has expired`。
+- 与管理令牌同值的 AuthKey 按管理令牌处理，即使数据库中存在该行。
+- 数据库取消、忙或其他错误仍返回 503/500，管理令牌不会绕过。
+- 显式空值或无法解析的值按 `false` 处理，启动时记录 Error 日志（包含变量名、原始值、生效值），配置错误时失败关闭。
+- 启动时检测与管理令牌同值的 AuthKey，存在时记录 Warn；日志不包含任何令牌值。
+- `TOKEN` 为空时所有端点放行；该模式下本节保护与 `/api` 限流均不生效，启动时记录 Warn。
 
 ## 系统配置页
 

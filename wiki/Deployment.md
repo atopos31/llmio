@@ -122,6 +122,7 @@ TOKEN=<TOKEN> GIN_MODE=release ./llmio
 | 变量 | 说明 | 默认值 | 备注 |
 |---|---|---|---|
 | `TOKEN` | 控制台登录与 API 鉴权令牌 | 空 | 公网部署必须设置。为空时管理接口和聊天接口不校验令牌。 |
+| `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | 是否允许 `TOKEN` 直接用于推理入口 | `true` | 设为 `false` 后推理入口必须使用 AuthKey；空值或无法解析的值按 `false` 处理并记录 Error 日志。 |
 | `GIN_MODE` | Gin 运行模式 | `debug` | 生产环境设为 `release`。 |
 | `LLMIO_SERVER_PORT` | 服务监听端口 | `7070` | 只改监听端口，不改变容器映射。 |
 | `TZ` | 时区 | 宿主机默认 | 影响日志时间、定时清理与峰谷计费的工作日判定。容器中建议显式设置。 |
@@ -226,7 +227,8 @@ docker compose start
 
 1. 设置足够长的随机 `TOKEN`，不要使用示例值。
 2. 不要把 `7070` 直接暴露到公网；通过反向代理提供 TLS。
-3. 为不同客户端创建独立的 AuthKey，按模型限制权限，并设置有效期。
+3. 如需分离控制台与推理凭据，设置 `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE=false`，并为推理客户端创建独立的 AuthKey。不要创建与 `TOKEN` 同值的 AuthKey。
+4. 为不同客户端创建独立的 AuthKey，按模型限制权限，并设置有效期。
 4. 定期轮换 `TOKEN` 与上游 API Key。
 5. 保护 `./db` 目录：数据库和配额配置中包含上游凭据。
 6. 不需要 IO 记录时保持关闭，减少敏感请求正文的落盘。

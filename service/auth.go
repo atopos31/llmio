@@ -10,6 +10,7 @@ import (
 	"github.com/atopos31/llmio/models"
 	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 var singleFlightGroup singleflight.Group
@@ -39,7 +40,11 @@ func GetAuthKey(ctx context.Context, key string) (*models.AuthKey, error) {
 				sleepBackoff(lookupCtx, attempt)
 			}
 			start := time.Now()
-			authKey, err := gorm.G[models.AuthKey](models.DB).Where("key = ?", key).Where("status = ?", true).First(lookupCtx)
+			// 鉴权查询里绑定的是提交上来的令牌。GORM 默认日志会把参数渲染进 SQL，
+			// 命中 ErrRecordNotFound 时正好把无效令牌写进日志；这里静默 GORM 日志，
+			// 真正的库错误由调用方记录（不带令牌）。
+			lookupDB := models.DB.Session(&gorm.Session{Logger: logger.Discard})
+			authKey, err := gorm.G[models.AuthKey](lookupDB).Where("key = ?", key).Where("status = ?", true).First(lookupCtx)
 			if err == nil {
 				return &authKey, nil
 			}
@@ -70,6 +75,34 @@ func GetAuthKey(ctx context.Context, key string) (*models.AuthKey, error) {
 	}
 }
 
+// WarnIfAdminTokenRegisteredAsAuthKey 在启动时检查是否存在与管理令牌同值的 AuthKey。
+//
+// 同值时推理请求会按管理令牌处理（关闭管理令牌推理时直接拒绝），AuthKey 实际不可用，
+// 因此记录 Warn 提示管理员为推理单独创建 AuthKey。日志中不包含任何令牌值。
+// 检测使用短超时且静默 GORM 日志；失败只记录日志，不阻止启动。
+func WarnIfAdminTokenRegisteredAsAuthKey(ctx context.Context, adminToken string) {
+	if adminToken == "" || models.DB == nil {
+		return
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	var count int64
+	err := models.DB.WithContext(lookupCtx).
+		Session(&gorm.Session{Logger: logger.Discard}).
+		Model(&models.AuthKey{}).
+		Where("key = ?", adminToken).
+		Count(&count).Error
+	if err != nil {
+		slog.Error("failed to check whether the admin TOKEN is registered as an AuthKey", "error", err)
+		return
+	}
+	if count > 0 {
+		slog.Warn("the admin TOKEN is also registered as an AuthKey; inference requests using it are treated as the admin TOKEN. Create a separate AuthKey for inference",
+			"auth_keys_with_same_value", count)
+	}
+}
+
 type KeyUpdateItem struct {
 	Count  int
 	UsedAt time.Time
@@ -79,6 +112,9 @@ var (
 	updateCounts = make(map[uint]KeyUpdateItem)
 	mu           sync.Mutex
 	startOnce    sync.Once
+	// keyUpdateDB 保存第一次入队时的 DB 句柄。后台协程不直接读 models.DB，
+	// 避免与测试或重初始化时的全局变量赋值产生数据竞争。
+	keyUpdateDB *gorm.DB
 )
 
 func KeyUpdate(keyID uint, usedAt time.Time) {
@@ -86,6 +122,9 @@ func KeyUpdate(keyID uint, usedAt time.Time) {
 	updateCounts[keyID] = KeyUpdateItem{
 		Count:  updateCounts[keyID].Count + 1,
 		UsedAt: usedAt,
+	}
+	if keyUpdateDB == nil {
+		keyUpdateDB = models.DB
 	}
 	mu.Unlock()
 
@@ -99,8 +138,13 @@ func backgroundFlush() {
 	for range time.Tick(10 * time.Second) {
 		ctx := context.Background()
 		mu.Lock()
+		db := keyUpdateDB
+		if db == nil {
+			mu.Unlock()
+			continue
+		}
 		for keyID, item := range updateCounts {
-			if err := models.DB.Model(&models.AuthKey{}).WithContext(ctx).Where("id = ?", keyID).Updates(map[string]any{
+			if err := db.Model(&models.AuthKey{}).WithContext(ctx).Where("id = ?", keyID).Updates(map[string]any{
 				"usage_count":  gorm.Expr(fmt.Sprintf("usage_count + %d", item.Count)),
 				"last_used_at": item.UsedAt,
 			}).Error; err != nil {

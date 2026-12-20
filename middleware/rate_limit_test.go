@@ -519,3 +519,74 @@ func TestAdminAuthRateLimit_UsesNormalizedClientIP(t *testing.T) {
 		t.Fatalf("IPv4-mapped IPv4: status = %d, want 429", rec.Code)
 	}
 }
+
+func TestAdminAuthRateLimit_DedicatedHeaderCounting(t *testing.T) {
+	t.Run("错误的非空专用头计数", func(t *testing.T) {
+		clock := newFakeLimiterClock(time.Unix(1_700_000_000, 0))
+		limiter := newAuthFailureLimiter(1, time.Minute, clock.Now)
+		router := newRateLimitTestRouter(adminAuthRateLimitMiddleware(limiter), "admin-token")
+		headers := map[string]string{AdminTokenHeader: "wrong"}
+
+		if rec := doRateLimitRequest(router, "/api/ok", headers); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("first dedicated failure: status = %d, want 401", rec.Code)
+		}
+		rec := doRateLimitRequest(router, "/api/ok", headers)
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("second dedicated failure: status = %d, want 429", rec.Code)
+		}
+		if got := rec.Header().Get("Retry-After"); got != "60" {
+			t.Fatalf("Retry-After = %q, want 60", got)
+		}
+	})
+
+	t.Run("空专用头不计数", func(t *testing.T) {
+		clock := newFakeLimiterClock(time.Unix(1_700_000_000, 0))
+		limiter := newAuthFailureLimiter(1, time.Minute, clock.Now)
+		router := newRateLimitTestRouter(adminAuthRateLimitMiddleware(limiter), "admin-token")
+		emptyDedicated := map[string]string{AdminTokenHeader: "", "Authorization": "Bearer admin-token"}
+		for range 3 {
+			if rec := doRateLimitRequest(router, "/api/ok", emptyDedicated); rec.Code != http.StatusUnauthorized {
+				t.Fatalf("empty dedicated: status = %d, want 401", rec.Code)
+			}
+		}
+		wrong := map[string]string{AdminTokenHeader: "wrong"}
+		if rec := doRateLimitRequest(router, "/api/ok", wrong); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("first wrong dedicated after empty: status = %d, want 401", rec.Code)
+		}
+		if rec := doRateLimitRequest(router, "/api/ok", wrong); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("second wrong dedicated: status = %d, want 429", rec.Code)
+		}
+	})
+
+	t.Run("错误专用头即使 Bearer 正确也计数", func(t *testing.T) {
+		clock := newFakeLimiterClock(time.Unix(1_700_000_000, 0))
+		limiter := newAuthFailureLimiter(1, time.Minute, clock.Now)
+		router := newRateLimitTestRouter(adminAuthRateLimitMiddleware(limiter), "admin-token")
+		headers := map[string]string{AdminTokenHeader: "wrong", "Authorization": "Bearer admin-token"}
+		if rec := doRateLimitRequest(router, "/api/ok", headers); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("first failure: status = %d, want 401", rec.Code)
+		}
+		if rec := doRateLimitRequest(router, "/api/ok", headers); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("second failure: status = %d, want 429", rec.Code)
+		}
+	})
+
+	t.Run("超限后非空专用头预检查直接 429 空专用头仍进入认证", func(t *testing.T) {
+		clock := newFakeLimiterClock(time.Unix(1_700_000_000, 0))
+		limiter := newAuthFailureLimiter(1, time.Minute, clock.Now)
+		router := newRateLimitTestRouter(adminAuthRateLimitMiddleware(limiter), "admin-token")
+		if rec := doRateLimitRequest(router, "/api/ok", map[string]string{AdminTokenHeader: "wrong"}); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("first failure: status = %d, want 401", rec.Code)
+		}
+		if rec := doRateLimitRequest(router, "/api/ok", map[string]string{AdminTokenHeader: "admin-token"}); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("correct dedicated after limit: status = %d, want 429", rec.Code)
+		}
+		rec := doRateLimitRequest(router, "/api/ok", map[string]string{AdminTokenHeader: ""})
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("empty dedicated after limit: status = %d, want 401 (auth reached)", rec.Code)
+		}
+		if body := decodeResponse(t, rec); body.Message != "Invalid token" {
+			t.Fatalf("empty dedicated message = %q, want Invalid token", body.Message)
+		}
+	})
+}

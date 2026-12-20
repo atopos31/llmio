@@ -121,6 +121,7 @@ All routes are defined in `main.go`. Three provider-specific groups (`/openai`, 
 - OpenAI auth: `Authorization: Bearer <TOKEN>`
 - Anthropic auth: `x-api-key: <TOKEN>` or `Authorization: Bearer <TOKEN>` (Claude Code sends the latter when `ANTHROPIC_AUTH_TOKEN` is set; `x-api-key` wins if both are present)
 - Gemini auth: `x-goog-api-key: <TOKEN>`
+- Management API auth: `X-LLMIO-Admin-Token: <TOKEN>` (raw token, used by the web console) or `Authorization: Bearer <TOKEN>` (legacy/scripts). A present dedicated header is the only value compared, even when empty; `/api` 401 responses include `WWW-Authenticate: Bearer realm="llmio"`; CORS allows the header (`AllowAllOrigins`, no credentials); `/api` failed-auth attempts are rate limited per client before auth.
 - Event logging: `/anthropic/api/event_logging/batch` (Claude Code batch events)
 
 ### Environment Variables
@@ -128,6 +129,10 @@ All routes are defined in `main.go`. Three provider-specific groups (`/openai`, 
 | Variable | Description | Default |
 |---|---|---|
 | `TOKEN` | Auth token for API and console login | (required) |
+| `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | Allow `TOKEN` on inference endpoints; invalid or empty values are treated as `false` | `true` |
+| `LLMIO_TRUSTED_PROXIES` | Trusted reverse proxy IPs/CIDRs (`none` trusts none; loopback only by default) | `127.0.0.1/32,::1/128` |
+| `LLMIO_ADMIN_AUTH_FAIL_LIMIT` | Failed `/api` auth attempts per client; `0` disables | `10` |
+| `LLMIO_ADMIN_AUTH_FAIL_WINDOW` | Sliding window for `/api` failed-auth limiting | `1m` |
 | `GIN_MODE` | Gin runtime mode (`debug`/`release`) | `debug` |
 | `LLMIO_SERVER_PORT` | Server listen port | `7070` |
 | `TZ` | Timezone for logs/scheduling | Host default |

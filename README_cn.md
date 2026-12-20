@@ -93,6 +93,10 @@ GIN_MODE=release TOKEN=<YOUR_TOKEN> ./llmio
 | 变量 | 说明 | 默认值 | 备注 |
 |------|------|--------|------|
 | `TOKEN` | 控制台登录与 `/openai` `/anthropic` `/gemini` `/v1` 等 API 鉴权凭证 | 无 | 公网访问必填 |
+| `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | 是否允许管理令牌 `TOKEN` 直接用于推理入口 | `true` | 未设置时保持既有行为；设为 `false` 后推理入口必须使用 AuthKey。显式空值或无法解析的值按 `false` 处理并记录 Error 日志。`TOKEN` 为空时此项不提供保护 |
+| `LLMIO_TRUSTED_PROXIES` | 可信反向代理的 IP 或 CIDR，逗号分隔 | `127.0.0.1/32,::1/128` | `none` 表示不信任任何代理。拒绝 `0.0.0.0/0` 与 `::/0`；非法条目回退回环默认并记录 Error 日志 |
+| `LLMIO_ADMIN_AUTH_FAIL_LIMIT` | 每个客户端在窗口内允许的 `/api` 失败鉴权次数 | `10` | `0` 关闭限流；合法范围 1–1000；非法值回退 `10` 并记录 Error 日志 |
+| `LLMIO_ADMIN_AUTH_FAIL_WINDOW` | `/api` 失败鉴权限流的滑动窗口 | `1m` | 合法范围 1s–24h；非法值回退 `1m` 并记录 Error 日志 |
 | `GIN_MODE` | 控制 Gin 运行模式 | `debug` | 线上请设置为 `release` 获得最佳性能 |
 | `LLMIO_SERVER_PORT` | 服务监听端口 | `7070` | 服务监听端口 |
 | `TZ` | 时区设置，用于日志与任务调度 | 宿主机默认值 | 建议在容器环境中显式指定，如 `Asia/Shanghai` |
@@ -197,7 +201,7 @@ SQLite 删除行只是把页放回空闲列表；默认配置（`auto_vacuum=0`�
 | `/api/logs/compression/reclaim/policy` | PUT | 设置回收策略（可回收空间门槛、检查周期） |
 | `/api/logs/compression/vacuum` | POST | 后台整库重整（VACUUM）。空闲磁盘不足 2 倍库大小、或已有维护任务在跑时，动手之前就被拒 |
 
-以上接口均需控制台鉴权（`Authorization: Bearer <TOKEN>`）。参数越界会被收敛到允许区间而不是报错：
+以上接口均需控制台鉴权（`X-LLMIO-Admin-Token: <TOKEN>`；同时接受 `Authorization: Bearer <TOKEN>`）。参数越界会被收敛到允许区间而不是报错：
 
 | 参数 | 允许范围 | 越界处理 |
 |---|---|---|
@@ -259,7 +263,7 @@ SQLite 删除行只是把页放回空闲列表；默认配置（`auto_vacuum=0`�
 服务端没有后台定时线程，取数只发生在收到请求时；页面上的自动刷新是另一层（档位 0–600 秒、默认关闭），
 页面不可见时不打上游，回到前台立即补一轮。
 
-管理接口（`Authorization: Bearer <TOKEN>`）：
+管理接口（`X-LLMIO-Admin-Token: <TOKEN>`，或 `Authorization: Bearer <TOKEN>`）：
 
 | 路径 | 方法 | 功能 | 写权限 |
 |---|---|---|---|
@@ -378,6 +382,18 @@ curl -H "Authorization: Bearer YOUR_TOKEN" http://localhost:7070/anthropic/v1/me
 curl -H "x-goog-api-key: YOUR_TOKEN" http://localhost:7070/gemini/v1beta/models
 ```
 
+#### 4. 管理令牌与推理凭据
+
+`TOKEN` 是控制台与管理接口令牌。默认情况下它也允许用于推理入口并拥有全部模型权限。设置 `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE=false` 可分离两者：
+
+- `/api/*` 继续使用 `TOKEN`。
+- `/openai/*`、`/anthropic/*`、`/gemini/*` 与 `/v1/*` 必须使用控制台创建的 AuthKey。
+- 用 `TOKEN` 请求推理入口会返回 401，文案为 `Invalid token. If this is the console TOKEN, create an AuthKey in the console and use it for inference.`。不存在的 AuthKey 与已停用的 AuthKey 返回相同文案；已过期的 AuthKey 仍返回 `Token has expired`。
+- 与管理令牌同值的 AuthKey 按管理令牌处理。
+- 数据库取消、忙或其他错误仍返回 503/500，管理令牌不会绕过数据库错误。
+- 显式空值或无法解析的值按 `false` 处理，并在启动时记录 Error 日志，配置错误时失败关闭。
+- `TOKEN` 为空时所有端点允许未鉴权访问，本节的鉴权保护与 `/api` 限流均不生效。
+
 对于cc或者codex, 使用如下环境变量接入鉴权
 ```bash
 export OPENAI_API_KEY=<YOUR_TOKEN>
@@ -387,6 +403,63 @@ export ANTHROPIC_AUTH_TOKEN=<YOUR_TOKEN>
 export GEMINI_API_KEY=<YOUR_TOKEN>
 ```
 > **注意**：`/v1/*` 路径为兼容性保留，建议使用新的供应商特定路径。
+
+### 客户端 IP 与可信代理
+
+LLMIO 先根据连接来源解析客户端 IP，仅当来源属于可信代理时才读取 `X-Forwarded-For` / `X-Real-IP`：
+
+- 默认只信任回环地址（`127.0.0.1/32`、`::1/128`）。运行在其他容器、虚拟机或主机上的反向代理必须通过 `LLMIO_TRUSTED_PROXIES` 显式配置 CIDR（例如 `172.18.0.0/16`），否则其转发头会被忽略，客户端身份会变成代理地址。
+- 直连公网来源不受信：直连客户端伪造的 `X-Forwarded-For` 会被忽略。
+- 多级代理时，从右向左解析 `X-Forwarded-For`，取第一个不受信的地址。
+- 反向代理必须追加真实客户端地址（Nginx 使用 `X-Forwarded-For $proxy_add_x_forwarded_for`，Caddy 默认追加），并建议设置 `X-Real-IP`。
+- 多行 `X-Forwarded-For` 与 `X-Real-IP` 会在日志与限流之前合并，保证访问日志、`ChatLog` 与失败鉴权限流使用同一份客户端 IP。
+- `LLMIO_TRUSTED_PROXIES=none` 表示不信任任何代理。`0.0.0.0/0`、`::/0` 等所有地址网段会被拒绝；非法条目回退回环默认并记录 Error 日志。
+
+### `/api` 失败鉴权限流
+
+`/api` 按客户端对失败鉴权做滑动窗口日志限流（默认 1 分钟内最多 10 次失败）。限流只挂在 `/api` 分组、鉴权之前，不作用于推理入口。
+
+- 任意滚动窗口内最多允许 `LLMIO_ADMIN_AUTH_FAIL_LIMIT` 次失败；下一次携带非空凭据的请求返回 HTTP 429，JSON `code` 为 429，`Retry-After` 为最早一次失败退出窗口所需秒数向上取整（最小 1），并带 `Cache-Control: no-store`。
+- 只有"凭据非空且比较失败"的 401 计数（`Authorization: Bearer` 或 `X-LLMIO-Admin-Token`）。缺失头、非 Bearer 方案、空凭据、空专用头、处理器自身 401 与 5xx 不计数；成功请求不会重置计数。
+- 已超限时，缺少凭据的请求仍进入鉴权（返回正常 401），预检查不会直接返回 429。
+- `LLMIO_ADMIN_AUTH_FAIL_LIMIT=0` 关闭限流。
+- 客户端身份使用 Gin 解析后的 `ClientIP`：IPv4 按单地址；IPv6 去掉 zone 后按 /64 归一化。
+- 计数状态保存在进程内存中：重启清零，多实例或多副本各自计数。多副本部署建议在边缘或负载均衡层同时限流。
+- 启动日志会打印生效的 limit、window 与可信代理。
+
+### 管理接口鉴权头
+
+`/api` 接受两种携带方式：
+
+- `X-LLMIO-Admin-Token: <TOKEN>`：值为原始令牌，不带 `Bearer ` 前缀；网页控制台使用该专用头。
+- `Authorization: Bearer <TOKEN>`：继续支持，兼容脚本与旧缓存前端。
+
+规则：
+
+- 专用头存在时只比较该头；值为空或错误都返回 401，不回落 `Authorization`。
+- `/api` 的 401 响应带 `WWW-Authenticate: Bearer realm="llmio"`；推理入口的 401 保持不变。
+- 错误的非空专用头计入 `/api` 失败鉴权限流；缺失或空专用头不计数。
+- CORS 预检允许 `X-LLMIO-Admin-Token`（`AllowAllOrigins: true`、`AllowCredentials: false`）。CORS 不是鉴权边界。
+
+兼容性：
+
+- 前端资源嵌入在单二进制中。旧缓存前端继续通过 `Authorization: Bearer <TOKEN>` 工作。
+- 新前端配旧后端不可用：旧后端不读取专用头，会返回 401。多副本滚动更新期间，请求可能短暂落到旧后端而收到 401。
+
+安全边界：
+
+- 控制台令牌仍保存在 `localStorage` 中；专用头不缓解 XSS 风险。
+- 反向代理默认不记录请求头；如启用了请求头日志，需对 `X-LLMIO-Admin-Token` 与 `Authorization` 脱敏。
+- 反向代理必须转发 `X-LLMIO-Admin-Token`（Nginx 默认 `proxy_pass_request_headers on`，Caddy 默认转发请求头）。配置示例见[部署](wiki/Deployment.md#真实客户端地址)。
+
+curl 验收：
+
+```bash
+curl -i http://localhost:7070/api/version -H "X-LLMIO-Admin-Token: $TOKEN"          # 200
+curl -i http://localhost:7070/api/version -H "Authorization: Bearer $TOKEN"         # 200
+curl -i http://localhost:7070/api/version \
+  -H "X-LLMIO-Admin-Token: wrong" -H "Authorization: Bearer $TOKEN"                 # 401 + WWW-Authenticate
+```
 
 ## 截图
 

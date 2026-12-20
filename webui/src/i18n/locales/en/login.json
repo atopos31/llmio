@@ -3,5 +3,9 @@
   "description": "Enter your access token to access the system",
   "token_label": "Access Token",
   "token_placeholder": "Enter your access token",
-  "submit": "Login"
+  "submit": "Login",
+  "invalid_token": "Invalid access token",
+  "rate_limited": "Too many failed attempts. Retry in {{seconds}} seconds.",
+  "rate_limited_unknown": "Too many failed attempts. Retry later.",
+  "login_failed": "Login failed. Check the service and try again."
 }

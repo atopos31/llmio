@@ -1,8 +1,10 @@
 package middleware
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -37,6 +39,14 @@ func setupTestDB(t *testing.T) (*gorm.DB, func()) {
 	return db, cleanup
 }
 
+func allowInference(adminToken string) AuthConfig {
+	return AuthConfig{AdminToken: adminToken, AllowAdminTokenInference: true}
+}
+
+func disallowInference(adminToken string) AuthConfig {
+	return AuthConfig{AdminToken: adminToken, AllowAdminTokenInference: false}
+}
+
 func TestCheckAuthKey_EmptyAdminToken(t *testing.T) {
 	// Setup test database
 	_, cleanup := setupTestDB(t)
@@ -51,7 +61,7 @@ func TestCheckAuthKey_EmptyAdminToken(t *testing.T) {
 	c.Request = req
 
 	// Test with empty admin token
-	checkAuthKey(c, "", "")
+	checkAuthKey(c, "", AuthConfig{})
 
 	// Should not abort and set AllowAllModel to true
 	if c.IsAborted() {
@@ -84,7 +94,7 @@ func TestCheckAuthKey_AdminTokenMatch(t *testing.T) {
 	adminToken := "secret-admin-token"
 
 	// Test with matching admin token
-	checkAuthKey(c, adminToken, adminToken)
+	checkAuthKey(c, adminToken, allowInference(adminToken))
 
 	// Should not abort and set AllowAllModel to true
 	if c.IsAborted() {
@@ -118,7 +128,7 @@ func TestCheckAuthKey_EmptyKey(t *testing.T) {
 	adminToken := "admin-token"
 
 	// Test with empty key but admin token is set
-	checkAuthKey(c, "", adminToken)
+	checkAuthKey(c, "", allowInference(adminToken))
 
 	// Should abort with Unauthorized status
 	if !c.IsAborted() {
@@ -160,7 +170,7 @@ func TestCheckAuthKey_ValidAuthKey_AllowAll(t *testing.T) {
 	}
 
 	// Test with valid auth key
-	checkAuthKey(c, "test-key-456", "admin-token")
+	checkAuthKey(c, "test-key-456", allowInference("admin-token"))
 
 	// Should not abort
 	if c.IsAborted() {
@@ -223,7 +233,7 @@ func TestCheckAuthKey_ValidAuthKey_RequireModel(t *testing.T) {
 	}
 
 	// Test with valid auth key
-	checkAuthKey(c, "test-key-789", "admin-token")
+	checkAuthKey(c, "test-key-789", allowInference("admin-token"))
 
 	// Should not abort
 	if c.IsAborted() {
@@ -287,7 +297,7 @@ func TestCheckAuthKey_InvalidKey(t *testing.T) {
 	}
 
 	// Test with invalid key
-	checkAuthKey(c, "invalid-key", "admin-token")
+	checkAuthKey(c, "invalid-key", allowInference("admin-token"))
 
 	// Should abort with Unauthorized status
 	if !c.IsAborted() {
@@ -327,7 +337,7 @@ func TestCheckAuthKey_DisabledKey(t *testing.T) {
 	}
 
 	// Test with disabled key
-	checkAuthKey(c, "disabled-key", "admin-token")
+	checkAuthKey(c, "disabled-key", allowInference("admin-token"))
 
 	// Should abort with Unauthorized status
 	if !c.IsAborted() {
@@ -370,7 +380,7 @@ func TestCheckAuthKey_ExpiredKey(t *testing.T) {
 	}
 
 	// Test with expired key
-	checkAuthKey(c, "expired-key", "admin-token")
+	checkAuthKey(c, "expired-key", allowInference("admin-token"))
 
 	// Should abort with Unauthorized status
 	if !c.IsAborted() {
@@ -413,7 +423,7 @@ func TestCheckAuthKey_NotExpiredKey(t *testing.T) {
 	}
 
 	// Test with not expired key
-	checkAuthKey(c, "valid-key", "admin-token")
+	checkAuthKey(c, "valid-key", allowInference("admin-token"))
 
 	// Should not abort
 	if c.IsAborted() {
@@ -456,7 +466,7 @@ func TestCheckAuthKey_NilExpiry(t *testing.T) {
 	}
 
 	// Test with never expire key
-	checkAuthKey(c, "never-expire-key", "admin-token")
+	checkAuthKey(c, "never-expire-key", allowInference("admin-token"))
 
 	// Should not abort
 	if c.IsAborted() {
@@ -504,7 +514,7 @@ func TestAuthAnthropic_HeaderForms(t *testing.T) {
 			}
 			c.Request = req
 
-			AuthAnthropic(admin)(c)
+			AuthAnthropic(allowInference(admin))(c)
 
 			if got := !c.IsAborted(); got != tc.wantOK {
 				t.Fatalf("放行=%v，期望 %v（响应：%s）", got, tc.wantOK, rec.Body.String())
@@ -542,7 +552,7 @@ func TestAuthAnthropic_BearerAuthKey(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer sk-llmio-claude-code")
 	c.Request = req
 
-	AuthAnthropic("admin-token")(c)
+	AuthAnthropic(allowInference("admin-token"))(c)
 
 	if c.IsAborted() {
 		t.Fatalf("Authorization: Bearer 携带 AuthKey 时不该被拒：%s", rec.Body.String())
@@ -568,12 +578,162 @@ func TestAuthOpenAI_BearerUnchanged(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer admin-token")
 	c.Request = req
 
-	AuthOpenAI("admin-token")(c)
+	AuthOpenAI(allowInference("admin-token"))(c)
 
 	if c.IsAborted() {
 		t.Fatalf("OpenAI 侧的 Bearer 一直是认的，不该被拒：%s", rec.Body.String())
 	}
 	if v := c.Request.Context().Value(consts.ContextKeyAllowAllModel); v != true {
 		t.Fatalf("AllowAllModel=%v，期望 true", v)
+	}
+}
+
+// TestCheckAuthKey_BusyDBIsNotUnauthorized 回归 2026-11-25 事故：
+// 库被读事务占住时 SELECT auth_keys 撞 SQLITE_BUSY，中间件却回 401，
+// 客户端据此丢掉可用的键、每隔一次请求就断线。撞锁不是键的错：应回 503。
+func TestCheckAuthKey_BusyDBIsNotUnauthorized(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.db")
+	// busy_timeout 调小：测试不必每条语句等满 5 秒。
+	db, err := gorm.Open(sqlite.Open(path+"?_pragma=busy_timeout(50)"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open test database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.AuthKey{}); err != nil {
+		t.Fatalf("failed to migrate database: %v", err)
+	}
+	if err := db.Create(&models.AuthKey{
+		Name:     "Test Project",
+		Key:      "busy-test-key",
+		Status:   new(true),
+		AllowAll: new(true),
+	}).Error; err != nil {
+		t.Fatalf("failed to create test auth key: %v", err)
+	}
+	models.DB = db
+	defer func() { models.DB = nil }()
+	if sqlDB, err := db.DB(); err == nil {
+		defer sqlDB.Close()
+	}
+
+	// 另一条连接持 EXCLUSIVE：读者必撞 SQLITE_BUSY。
+	locker, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("failed to open locker connection: %v", err)
+	}
+	defer locker.Close()
+	if _, err := locker.Exec("BEGIN EXCLUSIVE"); err != nil {
+		t.Fatalf("failed to take exclusive lock: %v", err)
+	}
+	defer locker.Exec("ROLLBACK")
+
+	r := httptest.NewRecorder()
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(r)
+	c.Request = httptest.NewRequest("POST", "/", nil)
+
+	checkAuthKey(c, "busy-test-key", allowInference("admin-token"))
+
+	if !c.IsAborted() {
+		t.Error("expected request to be aborted")
+	}
+	if got := c.Writer.Status(); got != http.StatusServiceUnavailable {
+		t.Fatalf("expected status %d (retryable), got %d — 401 would make clients drop a working key", http.StatusServiceUnavailable, got)
+	}
+	if got := r.Header().Get("Retry-After"); got != "1" {
+		t.Errorf("expected Retry-After \"1\", got %q", got)
+	}
+}
+
+// TestCheckAuthKey_RetriesInstantBusy — 瞬时 BUSY（SQLite 不等 busy_timeout
+// 直接返回）在退避期间锁已释放：第二次尝试应当成功，而不是回 503。
+func TestCheckAuthKey_RetriesInstantBusy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.db")
+	db, err := gorm.Open(sqlite.Open(path+"?_pragma=busy_timeout(50)"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open test database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.AuthKey{}); err != nil {
+		t.Fatalf("failed to migrate database: %v", err)
+	}
+	if err := db.Create(&models.AuthKey{
+		Name:     "Test Project",
+		Key:      "retry-test-key",
+		Status:   new(true),
+		AllowAll: new(true),
+	}).Error; err != nil {
+		t.Fatalf("failed to create test auth key: %v", err)
+	}
+	models.DB = db
+	defer func() { models.DB = nil }()
+	if sqlDB, err := db.DB(); err == nil {
+		defer sqlDB.Close()
+	}
+
+	locker, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("failed to open locker connection: %v", err)
+	}
+	defer locker.Close()
+	if _, err := locker.Exec("BEGIN EXCLUSIVE"); err != nil {
+		t.Fatalf("failed to take exclusive lock: %v", err)
+	}
+	// 退避（150ms）期间释放锁：第一次撞锁、第二次成功。
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		time.Sleep(100 * time.Millisecond)
+		if _, err := locker.Exec("ROLLBACK"); err != nil {
+			t.Errorf("failed to release lock: %v", err)
+		}
+	}()
+
+	r := httptest.NewRecorder()
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(r)
+	c.Request = httptest.NewRequest("POST", "/", nil)
+
+	checkAuthKey(c, "retry-test-key", allowInference("admin-token"))
+	<-released
+
+	if c.IsAborted() {
+		t.Fatalf("expected retry to succeed after the lock was released, got status %d", c.Writer.Status())
+	}
+	if got := c.Request.Context().Value(consts.ContextKeyAuthKeyID); got == nil {
+		t.Error("expected auth key id in context")
+	}
+}
+
+// TestCheckAuthKey_OtherDBErrorIsInternalServerError — 非撞锁的库错误
+// （表被删）既不是键的错也不是重试能解：500，且不伪装成 401。
+func TestCheckAuthKey_OtherDBErrorIsInternalServerError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.db")
+	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open test database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.AuthKey{}); err != nil {
+		t.Fatalf("failed to migrate database: %v", err)
+	}
+	if err := db.Migrator().DropTable(&models.AuthKey{}); err != nil {
+		t.Fatalf("failed to drop auth_keys table: %v", err)
+	}
+	models.DB = db
+	defer func() { models.DB = nil }()
+	if sqlDB, err := db.DB(); err == nil {
+		defer sqlDB.Close()
+	}
+
+	r := httptest.NewRecorder()
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(r)
+	c.Request = httptest.NewRequest("POST", "/", nil)
+
+	checkAuthKey(c, "any-key", allowInference("admin-token"))
+
+	if !c.IsAborted() {
+		t.Error("expected request to be aborted")
+	}
+	if got := c.Writer.Status(); got != http.StatusInternalServerError {
+		t.Fatalf("expected status %d, got %d", http.StatusInternalServerError, got)
 	}
 }

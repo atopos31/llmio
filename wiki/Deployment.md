@@ -44,7 +44,7 @@ services:
 ```bash
 docker compose up -d
 docker compose ps
-curl -H "Authorization: Bearer <TOKEN>" http://localhost:7070/api/version
+curl -H "X-LLMIO-Admin-Token: <TOKEN>" http://localhost:7070/api/version
 ```
 
 升级：
@@ -160,6 +160,8 @@ server {
     location / {
         proxy_pass http://127.0.0.1:7070;
         proxy_http_version 1.1;
+        # 转发全部请求头（包括 X-LLMIO-Admin-Token 与 Authorization）
+        proxy_pass_request_headers on;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -189,11 +191,12 @@ Caddy 示例：
 llmio.example.com {
     reverse_proxy 127.0.0.1:7070 {
         flush_interval -1
+        header_up X-Real-IP {remote_host}
     }
 }
 ```
 
-`flush_interval -1` 让 Caddy 立即转发流式响应。
+`flush_interval -1` 让 Caddy 立即转发流式响应。Caddy 默认转发请求头（包括 `X-LLMIO-Admin-Token`），也不默认在访问日志中记录请求头。
 
 ### 真实客户端地址
 
@@ -217,6 +220,54 @@ llmio.example.com {
 - 客户端身份来自 Gin 解析后的 `ClientIP`，因此必须按上面的要求配置反向代理与 `LLMIO_TRUSTED_PROXIES`。IPv4 按单地址，IPv6 按 /64 归一化。
 - 状态保存在进程内存中：重启会清零；多实例或多副本各自计数。多副本部署建议在边缘或负载均衡层同时实施限流，不要依赖单实例内存计数。
 - `LLMIO_ADMIN_AUTH_FAIL_LIMIT=0` 可关闭；`window` 与 `limit` 的非法值回退默认并记录 Error 日志。启动日志会打印生效的 limit、window 与可信代理。
+
+### 管理接口专用头与代理配置
+
+控制台通过 `X-LLMIO-Admin-Token: <TOKEN>`（原始令牌，不带 `Bearer ` 前缀）访问 `/api`；脚本与旧缓存前端仍可使用 `Authorization: Bearer <TOKEN>`。专用头存在时只比较该头，不回落 Bearer；`/api` 的 401 带 `WWW-Authenticate: Bearer realm="llmio"`。
+
+反向代理必须转发 `X-LLMIO-Admin-Token`：
+
+- Nginx 默认 `proxy_pass_request_headers on;`，会转发所有请求头。不要为该头设置空默认值，以免把未发送的请求变成"存在但为空"的专用头。
+- Caddy 的 `reverse_proxy` 默认转发请求头。
+- 反向代理默认不记录请求头。若启用了请求头日志，必须对 `X-LLMIO-Admin-Token` 与 `Authorization` 脱敏，例如 Nginx：
+
+```nginx
+map $http_x_llmio_admin_token $admin_token_logged {
+    default "redacted";
+    ""      "-";
+}
+map $http_authorization $authorization_logged {
+    default "redacted";
+    ""      "-";
+}
+log_format llmio_redacted '$remote_addr [$time_local] "$request" status=$status '
+                          'admin_token=$admin_token_logged authorization=$authorization_logged';
+access_log /var/log/nginx/llmio.access.log llmio_redacted;
+```
+
+Caddy 若自定义日志字段包含请求头，同样需要先脱敏。
+
+兼容性与边界：
+
+- 前端资源嵌入单二进制。旧缓存前端继续通过 Bearer 工作；新前端配旧后端不可用（旧后端忽略专用头并返回 401）。多副本滚动更新期间，请求可能短暂落到旧后端而收到 401。
+- CORS 允许 `X-LLMIO-Admin-Token`，但只是浏览器跨域策略，不是鉴权边界。
+- 专用头不缓解 XSS；控制台令牌仍保存在 `localStorage`。
+
+curl 验收：
+
+```bash
+# 专用头与 Bearer 都应返回 200
+curl -i http://localhost:7070/api/version -H "X-LLMIO-Admin-Token: $TOKEN"
+curl -i http://localhost:7070/api/version -H "Authorization: Bearer $TOKEN"
+# 专用头存在时只认专用头：应返回 401 且带 WWW-Authenticate
+curl -i http://localhost:7070/api/version \
+  -H "X-LLMIO-Admin-Token: wrong" -H "Authorization: Bearer $TOKEN"
+# CORS 预检应允许专用头
+curl -i -X OPTIONS http://localhost:7070/api/version \
+  -H "Origin: https://console.example.com" \
+  -H "Access-Control-Request-Method: GET" \
+  -H "Access-Control-Request-Headers: X-LLMIO-Admin-Token"
+```
 
 ## 数据、备份与恢复
 
@@ -258,3 +309,5 @@ docker compose start
 4. 定期轮换 `TOKEN` 与上游 API Key。
 5. 保护 `./db` 目录：数据库和配额配置中包含上游凭据。
 6. 不需要 IO 记录时保持关闭，减少敏感请求正文的落盘。
+7. 反向代理若记录请求头，对 `X-LLMIO-Admin-Token` 与 `Authorization` 脱敏；不要将 `7070` 直接暴露到公网。
+8. 控制台令牌保存在 `localStorage`，需防范 XSS；专用头不提供 XSS 防护。CORS 不是鉴权边界。

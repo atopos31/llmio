@@ -11,6 +11,38 @@ import type { PeakCalendar, PeakHolidaySyncResult, PeakTerms, PreviewResult } fr
 
 const API_BASE = '/api';
 
+export const ADMIN_TOKEN_HEADER = "X-LLMIO-Admin-Token";
+
+/**
+ * 管理接口统一使用的鉴权头。
+ *
+ * 默认读取 localStorage 中的登录令牌；登录页可在写入前传入待校验的令牌。
+ * 无令牌时返回空对象。专用头只发送原始令牌，不再发送 Authorization: Bearer。
+ */
+export function adminAuthHeaders(
+  token: string | null = localStorage.getItem("authToken")
+): Record<string, string> {
+  return token ? { [ADMIN_TOKEN_HEADER]: token } : {};
+}
+
+/** 读取 429 响应里的 Retry-After（秒）。缺失或无法解析时返回 null。 */
+export function getRetryAfterSeconds(response: Response): number | null {
+  const raw = response.headers.get("Retry-After");
+  if (!raw) {
+    return null;
+  }
+  const seconds = Number.parseInt(raw, 10);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+function rateLimitError(response: Response): Error {
+  const seconds = getRetryAfterSeconds(response);
+  if (seconds) {
+    return new Error(`Too many failed authentication attempts. Retry after ${seconds} second(s).`);
+  }
+  return new Error("Too many failed authentication attempts. Retry later.");
+}
+
 export interface Provider {
   ID: number;
   Name: string;
@@ -96,16 +128,13 @@ export interface SystemConfig {
 async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const url = `${API_BASE}${endpoint}`;
 
-  // Get token from localStorage
-  const token = localStorage.getItem("authToken");
-
   const response = await fetch(url, {
+    ...options,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+      ...adminAuthHeaders(),
       ...options.headers,
     },
-    ...options,
   });
 
   // Handle 401 Unauthorized response
@@ -113,6 +142,11 @@ async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promi
     // Redirect to login page
     window.location.href = '/login';
     throw new Error('Unauthorized');
+  }
+
+  // 429：失败次数过多。保留可读错误，不跳转登录页。
+  if (response.status === 429) {
+    throw rateLimitError(response);
   }
 
   if (!response.ok) {
@@ -1411,18 +1445,21 @@ export async function previewPeakTerms(terms: PeakTerms, days = 7): Promise<Prev
  * 真实状态在 code 里"的约定并不冲突，只是把 502 这个例外也按 message 优先处理。
  */
 export async function syncPeakHolidays(year: number): Promise<PeakHolidaySyncResult> {
-  const token = localStorage.getItem("authToken");
   const response = await fetch(`${API_BASE}/peak-calendar/holidays/sync?year=${year}`, {
     method: "POST",
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+      ...adminAuthHeaders(),
     },
   });
 
   if (response.status === 401) {
     window.location.href = '/login';
     throw new Error('Unauthorized');
+  }
+
+  if (response.status === 429) {
+    throw rateLimitError(response);
   }
 
   let body: { code?: number; message?: string; data?: PeakHolidaySyncResult } | null = null;

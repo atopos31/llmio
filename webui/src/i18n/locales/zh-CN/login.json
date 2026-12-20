@@ -3,5 +3,9 @@
   "description": "输入您的访问令牌以访问系统",
   "token_label": "访问令牌",
   "token_placeholder": "输入您的访问令牌",
-  "submit": "登录"
+  "submit": "登录",
+  "invalid_token": "访问令牌无效",
+  "rate_limited": "失败次数过多，请在 {{seconds}} 秒后重试",
+  "rate_limited_unknown": "失败次数过多，请稍后重试",
+  "login_failed": "登录失败，请检查服务后重试"
 }

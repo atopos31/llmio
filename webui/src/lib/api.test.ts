@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { checkLatestRelease, getVersion } from "@/lib/api"
+import { adminAuthHeaders, checkLatestRelease, getVersion } from "@/lib/api"
 
 /**
  * api 客户端核心行为测试。
@@ -15,10 +15,10 @@ type FetchArgs = [input: string, init?: RequestInit]
 
 const fetchMock = vi.fn<(...args: FetchArgs) => Promise<Response>>()
 
-function jsonResponse(body: unknown, status = 200) {
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
   })
 }
 
@@ -52,23 +52,37 @@ describe("apiRequest · 请求构造", () => {
     expect((init.headers as Record<string, string>)["Content-Type"]).toBe("application/json")
   })
 
-  it("localStorage 有 token 时附上 Bearer 头", async () => {
+  it("localStorage 有 token 时附上专用头且不发送 Authorization", async () => {
     localStorage.setItem("authToken", "secret-token")
     fetchMock.mockResolvedValue(jsonResponse({ code: 200, data: "dev" }))
 
     await getVersion()
 
     const init = fetchMock.mock.calls[0][1]!
-    expect((init.headers as Record<string, string>)["Authorization"]).toBe("Bearer secret-token")
+    const headers = init.headers as Record<string, string>
+    expect(headers["X-LLMIO-Admin-Token"]).toBe("secret-token")
+    expect(headers["Authorization"]).toBeUndefined()
   })
 
-  it("无 token 时不附 Authorization", async () => {
+  it("无 token 时不附专用头也不发送 Authorization", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ code: 200, data: "dev" }))
 
     await getVersion()
 
     const init = fetchMock.mock.calls[0][1]!
-    expect((init.headers as Record<string, string>)["Authorization"]).toBeUndefined()
+    const headers = init.headers as Record<string, string>
+    expect(headers["X-LLMIO-Admin-Token"]).toBeUndefined()
+    expect(headers["Authorization"]).toBeUndefined()
+  })
+})
+
+describe("adminAuthHeaders", () => {
+  it("无令牌时返回空对象", () => {
+    expect(adminAuthHeaders()).toEqual({})
+  })
+
+  it("传入令牌时返回专用头且不带 Bearer 前缀", () => {
+    expect(adminAuthHeaders("abc")).toEqual({ "X-LLMIO-Admin-Token": "abc" })
   })
 })
 
@@ -116,6 +130,36 @@ describe("apiRequest · 响应处理", () => {
     fetchMock.mockResolvedValue(jsonResponse({ code: 401, message: "expired" }, 401))
 
     await expect(getVersion()).rejects.toThrow("Unauthorized")
+  })
+
+  it("429 时读取 Retry-After 抛出可读错误且不跳转登录页", async () => {
+    Object.defineProperty(window, "location", {
+      value: { href: "/dashboard" },
+      configurable: true,
+      writable: true,
+    })
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        { code: 429, message: "Too many failed authentication attempts, retry later" },
+        429,
+        { "Retry-After": "30" }
+      )
+    )
+
+    await expect(getVersion()).rejects.toThrow("Retry after 30 second(s)")
+    expect(window.location.href).toBe("/dashboard")
+  })
+
+  it("429 缺少 Retry-After 时仍给出可读错误", async () => {
+    Object.defineProperty(window, "location", {
+      value: { href: "/dashboard" },
+      configurable: true,
+      writable: true,
+    })
+    fetchMock.mockResolvedValue(jsonResponse({ code: 429, message: "rate limited" }, 429))
+
+    await expect(getVersion()).rejects.toThrow("Retry later")
+    expect(window.location.href).toBe("/dashboard")
   })
 })
 

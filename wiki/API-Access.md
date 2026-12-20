@@ -89,6 +89,38 @@ x-goog-api-key: <TOKEN 或 AuthKey>
 - 使用 AuthKey 时，模型列表只返回该 Key 允许的模型；请求未授权的模型返回 403。
 - `TOKEN` 为空时所有端点放行，鉴权与 `/api` 失败限流均不提供保护。
 
+## 管理接口 `/api`
+
+管理接口（以及控制台登录）使用管理员 `TOKEN`。浏览器控制台发送专用头：
+
+```http
+X-LLMIO-Admin-Token: <TOKEN>
+```
+
+值为原始令牌，不带 `Bearer ` 前缀。脚本与旧缓存前端仍可使用：
+
+```http
+Authorization: Bearer <TOKEN>
+```
+
+规则：
+
+- 专用头存在时只比较该头；即使为空也返回 401，不回落 Bearer。
+- `/api` 的 401 响应带 `WWW-Authenticate: Bearer realm="llmio"`。推理入口的 401 保持原样。
+- 错误的非空专用头计入 `/api` 失败鉴权限流（默认 10 次 / 1 分钟），返回 429 时带 `Retry-After` 与 `Cache-Control: no-store`。
+- CORS 允许 `X-LLMIO-Admin-Token`，`AllowAllOrigins: true`、`AllowCredentials: false`；CORS 不是鉴权边界。
+- 专用头不缓解 XSS，控制台令牌仍保存在 `localStorage`。反向代理必须转发专用头；若记录请求头，需对 `X-LLMIO-Admin-Token` 与 `Authorization` 脱敏。
+- 旧缓存前端继续可用 Bearer；新前端配旧后端不可用；多副本滚动更新期间可能短暂 401。
+
+curl 验收：
+
+```bash
+curl -i http://localhost:7070/api/version -H "X-LLMIO-Admin-Token: $TOKEN"          # 200
+curl -i http://localhost:7070/api/version -H "Authorization: Bearer $TOKEN"         # 200
+curl -i http://localhost:7070/api/version \
+  -H "X-LLMIO-Admin-Token: wrong" -H "Authorization: Bearer $TOKEN"                 # 401 + WWW-Authenticate
+```
+
 ## 模型列表
 
 ### OpenAI 格式

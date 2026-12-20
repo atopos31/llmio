@@ -121,6 +121,7 @@ All routes are defined in `main.go`. Three provider-specific groups (`/openai`, 
 - OpenAI auth: `Authorization: Bearer <TOKEN>`
 - Anthropic auth: `x-api-key: <TOKEN>` or `Authorization: Bearer <TOKEN>` (Claude Code sends the latter when `ANTHROPIC_AUTH_TOKEN` is set; `x-api-key` wins if both are present)
 - Gemini auth: `x-goog-api-key: <TOKEN>`
+- Management API auth: `X-LLMIO-Admin-Token: <TOKEN>` (raw token, used by the web console) or `Authorization: Bearer <TOKEN>` (legacy/scripts). A present dedicated header is the only value compared, even when empty; `/api` 401 responses include `WWW-Authenticate: Bearer realm="llmio"`; CORS allows the header (`AllowAllOrigins`, no credentials); `/api` failed-auth attempts are rate limited per client before auth.
 - Event logging: `/anthropic/api/event_logging/batch` (Claude Code batch events)
 
 ### Environment Variables

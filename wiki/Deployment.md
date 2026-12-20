@@ -124,6 +124,8 @@ TOKEN=<TOKEN> GIN_MODE=release ./llmio
 | `TOKEN` | 控制台登录与 API 鉴权令牌 | 空 | 公网部署必须设置。为空时管理接口和聊天接口不校验令牌。 |
 | `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | 是否允许 `TOKEN` 直接用于推理入口 | `true` | 设为 `false` 后推理入口必须使用 AuthKey；空值或无法解析的值按 `false` 处理并记录 Error 日志。 |
 | `LLMIO_TRUSTED_PROXIES` | 可信反向代理的 IP 或 CIDR | `127.0.0.1/32,::1/128` | 逗号分隔；`none` 表示不信任任何代理。远程或容器反向代理必须显式配置。拒绝 `0.0.0.0/0`、`::/0`，非法条目回退回环默认并记录 Error 日志。 |
+| `LLMIO_ADMIN_AUTH_FAIL_LIMIT` | `/api` 失败鉴权次数上限 | `10` | `0` 关闭；合法范围 1–1000；非法值回退 `10` 并记录 Error 日志。 |
+| `LLMIO_ADMIN_AUTH_FAIL_WINDOW` | `/api` 失败鉴权滑动窗口 | `1m` | 合法范围 1s–24h；非法值回退 `1m` 并记录 Error 日志。 |
 | `GIN_MODE` | Gin 运行模式 | `debug` | 生产环境设为 `release`。 |
 | `LLMIO_SERVER_PORT` | 服务监听端口 | `7070` | 只改监听端口，不改变容器映射。 |
 | `TZ` | 时区 | 宿主机默认 | 影响日志时间、定时清理与峰谷计费的工作日判定。容器中建议显式设置。 |
@@ -205,6 +207,16 @@ llmio.example.com {
 - 不要配置 `0.0.0.0/0` 或 `::/0`，它们会被拒绝并回退回环默认。
 - 不要信任未受控的代理地址，否则客户端可以伪造转发头绕过基于 IP 的限流。
 - 多行 `X-Forwarded-For` / `X-Real-IP` 会合并成单行后交给 Gin 统一解析。
+
+### `/api` 失败鉴权限流
+
+`/api` 默认按客户端限制失败鉴权：任意 1 分钟滚动窗口内最多 10 次失败，第 11 次携带非空凭据的请求返回 429，并带 `Retry-After`（最早失败退出窗口的秒数向上取整，最小 1）与 `Cache-Control: no-store`。
+
+- 限流只在 `/api` 分组、鉴权之前生效；推理入口不挂载。
+- 计数只发生在凭据非空且比较失败的 401；缺失头、非 Bearer、空凭据、处理器自身 401、5xx 不计数；成功不重置。
+- 客户端身份来自 Gin 解析后的 `ClientIP`，因此必须按上面的要求配置反向代理与 `LLMIO_TRUSTED_PROXIES`。IPv4 按单地址，IPv6 按 /64 归一化。
+- 状态保存在进程内存中：重启会清零；多实例或多副本各自计数。多副本部署建议在边缘或负载均衡层同时实施限流，不要依赖单实例内存计数。
+- `LLMIO_ADMIN_AUTH_FAIL_LIMIT=0` 可关闭；`window` 与 `limit` 的非法值回退默认并记录 Error 日志。启动日志会打印生效的 limit、window 与可信代理。
 
 ## 数据、备份与恢复
 

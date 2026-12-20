@@ -54,7 +54,12 @@ func Auth(token string) gin.HandlerFunc {
 		}
 
 		tokenString := parts[1]
-		if tokenString != token {
+		if !secureTokenEqual(tokenString, token) {
+			// 只有"凭据非空且比较失败"的 401 计入失败限流；
+			// 空凭据、缺失头、非 Bearer 方案与处理器自身 401 不设置标记。
+			if tokenString != "" {
+				markAuthFailure(c)
+			}
 			common.ErrorWithHttpStatus(c, http.StatusUnauthorized, http.StatusUnauthorized, "Invalid token")
 			c.Abort()
 			return

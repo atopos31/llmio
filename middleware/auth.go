@@ -183,8 +183,9 @@ func checkAuthKey(c *gin.Context, key string, config AuthConfig) {
 		c.Abort()
 		return
 	}
-	// 异步更新使用次数
-	go service.KeyUpdate(authKey.ID, time.Now())
+	// 更新使用次数入队：DB 写入仍由后台批量执行；同步入队以便在请求协程里
+	// 捕获 DB 句柄，避免后台 goroutine 与测试替换全局 DB 产生竞争。
+	service.KeyUpdate(authKey.ID, time.Now())
 
 	ctx = context.WithValue(ctx, consts.ContextKeyAuthKeyID, authKey.ID)
 	ctx = context.WithValue(ctx, consts.ContextKeyAuthKeyIOLog, lo.FromPtrOr(authKey.IOLog, false))

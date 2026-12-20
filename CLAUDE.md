@@ -129,6 +129,9 @@ All routes are defined in `main.go`. Three provider-specific groups (`/openai`, 
 |---|---|---|
 | `TOKEN` | Auth token for API and console login | (required) |
 | `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | Allow `TOKEN` on inference endpoints; invalid or empty values are treated as `false` | `true` |
+| `LLMIO_TRUSTED_PROXIES` | Trusted reverse proxy IPs/CIDRs (`none` trusts none; loopback only by default) | `127.0.0.1/32,::1/128` |
+| `LLMIO_ADMIN_AUTH_FAIL_LIMIT` | Failed `/api` auth attempts per client; `0` disables | `10` |
+| `LLMIO_ADMIN_AUTH_FAIL_WINDOW` | Sliding window for `/api` failed-auth limiting | `1m` |
 | `GIN_MODE` | Gin runtime mode (`debug`/`release`) | `debug` |
 | `LLMIO_SERVER_PORT` | Server listen port | `7070` |
 | `TZ` | Timezone for logs/scheduling | Host default |

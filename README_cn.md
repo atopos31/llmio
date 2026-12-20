@@ -94,6 +94,9 @@ GIN_MODE=release TOKEN=<YOUR_TOKEN> ./llmio
 |------|------|--------|------|
 | `TOKEN` | 控制台登录与 `/openai` `/anthropic` `/gemini` `/v1` 等 API 鉴权凭证 | 无 | 公网访问必填 |
 | `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | 是否允许管理令牌 `TOKEN` 直接用于推理入口 | `true` | 未设置时保持既有行为；设为 `false` 后推理入口必须使用 AuthKey。显式空值或无法解析的值按 `false` 处理并记录 Error 日志。`TOKEN` 为空时此项不提供保护 |
+| `LLMIO_TRUSTED_PROXIES` | 可信反向代理的 IP 或 CIDR，逗号分隔 | `127.0.0.1/32,::1/128` | `none` 表示不信任任何代理。拒绝 `0.0.0.0/0` 与 `::/0`；非法条目回退回环默认并记录 Error 日志 |
+| `LLMIO_ADMIN_AUTH_FAIL_LIMIT` | 每个客户端在窗口内允许的 `/api` 失败鉴权次数 | `10` | `0` 关闭限流；合法范围 1–1000；非法值回退 `10` 并记录 Error 日志 |
+| `LLMIO_ADMIN_AUTH_FAIL_WINDOW` | `/api` 失败鉴权限流的滑动窗口 | `1m` | 合法范围 1s–24h；非法值回退 `1m` 并记录 Error 日志 |
 | `GIN_MODE` | 控制 Gin 运行模式 | `debug` | 线上请设置为 `release` 获得最佳性能 |
 | `LLMIO_SERVER_PORT` | 服务监听端口 | `7070` | 服务监听端口 |
 | `TZ` | 时区设置，用于日志与任务调度 | 宿主机默认值 | 建议在容器环境中显式指定，如 `Asia/Shanghai` |
@@ -400,6 +403,29 @@ export ANTHROPIC_AUTH_TOKEN=<YOUR_TOKEN>
 export GEMINI_API_KEY=<YOUR_TOKEN>
 ```
 > **注意**：`/v1/*` 路径为兼容性保留，建议使用新的供应商特定路径。
+
+### 客户端 IP 与可信代理
+
+LLMIO 先根据连接来源解析客户端 IP，仅当来源属于可信代理时才读取 `X-Forwarded-For` / `X-Real-IP`：
+
+- 默认只信任回环地址（`127.0.0.1/32`、`::1/128`）。运行在其他容器、虚拟机或主机上的反向代理必须通过 `LLMIO_TRUSTED_PROXIES` 显式配置 CIDR（例如 `172.18.0.0/16`），否则其转发头会被忽略，客户端身份会变成代理地址。
+- 直连公网来源不受信：直连客户端伪造的 `X-Forwarded-For` 会被忽略。
+- 多级代理时，从右向左解析 `X-Forwarded-For`，取第一个不受信的地址。
+- 反向代理必须追加真实客户端地址（Nginx 使用 `X-Forwarded-For $proxy_add_x_forwarded_for`，Caddy 默认追加），并建议设置 `X-Real-IP`。
+- 多行 `X-Forwarded-For` 与 `X-Real-IP` 会在日志与限流之前合并，保证访问日志、`ChatLog` 与失败鉴权限流使用同一份客户端 IP。
+- `LLMIO_TRUSTED_PROXIES=none` 表示不信任任何代理。`0.0.0.0/0`、`::/0` 等所有地址网段会被拒绝；非法条目回退回环默认并记录 Error 日志。
+
+### `/api` 失败鉴权限流
+
+`/api` 按客户端对失败鉴权做滑动窗口日志限流（默认 1 分钟内最多 10 次失败）。限流只挂在 `/api` 分组、鉴权之前，不作用于推理入口。
+
+- 任意滚动窗口内最多允许 `LLMIO_ADMIN_AUTH_FAIL_LIMIT` 次失败；下一次携带非空凭据的请求返回 HTTP 429，JSON `code` 为 429，`Retry-After` 为最早一次失败退出窗口所需秒数向上取整（最小 1），并带 `Cache-Control: no-store`。
+- 只有"凭据非空且比较失败"的 401 计数。缺失头、非 Bearer 方案、空凭据、处理器自身 401 与 5xx 不计数；成功请求不会重置计数。
+- 已超限时，缺少凭据的请求仍进入鉴权（返回正常 401），预检查不会直接返回 429。
+- `LLMIO_ADMIN_AUTH_FAIL_LIMIT=0` 关闭限流。
+- 客户端身份使用 Gin 解析后的 `ClientIP`：IPv4 按单地址；IPv6 去掉 zone 后按 /64 归一化。
+- 计数状态保存在进程内存中：重启清零，多实例或多副本各自计数。多副本部署建议在边缘或负载均衡层同时限流。
+- 启动日志会打印生效的 limit、window 与可信代理。
 
 ## 截图
 

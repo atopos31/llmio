@@ -96,6 +96,9 @@ The service will create `./db/llmio.db` in the current directory as the SQLite p
 |---|---|---|---|
 | `TOKEN` | Console login and API auth for `/openai` `/anthropic` `/gemini` `/v1` | None | Required for public access |
 | `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE` | Whether the console `TOKEN` is accepted by inference endpoints | `true` | Unset keeps the existing behavior. Set to `false` to require an AuthKey for inference; empty or unparseable values are treated as `false` and logged as an error. Inactive when `TOKEN` is empty |
+| `LLMIO_TRUSTED_PROXIES` | Comma-separated IPs or CIDRs of trusted reverse proxies | `127.0.0.1/32,::1/128` | `none` trusts no proxy. `0.0.0.0/0` and `::/0` are rejected; invalid entries fall back to loopback only with an error log |
+| `LLMIO_ADMIN_AUTH_FAIL_LIMIT` | Maximum failed `/api` authentications per client in the window | `10` | `0` disables the limit; valid range 1–1000; invalid values fall back to `10` with an error log |
+| `LLMIO_ADMIN_AUTH_FAIL_WINDOW` | Sliding window for the failed `/api` authentication limit | `1m` | Valid range 1s–24h; invalid values fall back to `1m` with an error log |
 | `GIN_MODE` | Gin runtime mode | `debug` | Use `release` in production |
 | `LLMIO_SERVER_PORT` | Server listen port | `7070` | Service listen port |
 | `TZ` | Timezone for logs and scheduling | Host default | Recommend explicit setting in containers (e.g. `Asia/Shanghai`) |
@@ -490,6 +493,29 @@ export ANTHROPIC_AUTH_TOKEN=<YOUR_TOKEN>
 export GEMINI_API_KEY=<YOUR_TOKEN>
 ```
 > **Note**: `/v1/*` paths are kept for compatibility. Prefer the provider‑specific routes.
+
+### Client IP and trusted proxies
+
+LLMIO resolves the client IP from the connection source and, only when that source is a trusted proxy, from `X-Forwarded-For` / `X-Real-IP`:
+
+- Default trust is loopback only (`127.0.0.1/32`, `::1/128`). A reverse proxy running in another container, VM, or host must be listed explicitly with `LLMIO_TRUSTED_PROXIES` (for example `172.18.0.0/16`); otherwise its forwarding headers are ignored and the proxy address becomes the client identity.
+- Direct public clients are never trusted: a forged `X-Forwarded-For` from an untrusted source is ignored.
+- With multiple proxy hops, LLMIO walks `X-Forwarded-For` from right to left and uses the first address that is not a trusted proxy.
+- The reverse proxy must append the real client address (`X-Forwarded-For $proxy_add_x_forwarded_for` in Nginx; Caddy appends it by default) and should set `X-Real-IP`.
+- Multi-line `X-Forwarded-For` and `X-Real-IP` headers are merged before logging and rate limiting so the access log, `ChatLog`, and authentication rate limit share the same client IP.
+- Use `LLMIO_TRUSTED_PROXIES=none` to trust no proxy at all. All-address ranges (`0.0.0.0/0`, `::/0`) are rejected; invalid entries fall back to loopback with an error log.
+
+### `/api` failed-auth rate limit
+
+`/api` limits failed authentication attempts per client using a sliding-window log (default: 10 failures per rolling 1 minute). It is mounted only on the `/api` group, before authentication, and does not apply to inference endpoints.
+
+- At most `LLMIO_ADMIN_AUTH_FAIL_LIMIT` failures are accepted in any rolling `LLMIO_ADMIN_AUTH_FAIL_WINDOW`; the next request that carries a non-empty credential receives HTTP 429 with JSON `code: 429`, `Retry-After` set to the ceiling number of seconds until the oldest failure leaves the window (minimum 1), and `Cache-Control: no-store`.
+- Only failed comparisons of a non-empty Bearer credential count. Missing headers, malformed schemes, empty credentials, 401 responses produced by handlers, and 5xx responses do not count. A successful request does not reset the counter.
+- A request without credentials still reaches authentication (it receives the normal 401); it is not answered with 429 by the pre-check.
+- `LLMIO_ADMIN_AUTH_FAIL_LIMIT=0` disables the limit.
+- Client identity uses the resolved Gin `ClientIP`: IPv4 as a single address, IPv6 normalized to its /64 prefix (zone removed).
+- State is held in memory per process: restarts clear it, and multiple instances or replicas count independently. Deployments with multiple replicas should apply rate limiting at the edge or load balancer as well.
+- The startup log prints the effective limit, window, and trusted proxies.
 
 ## Screenshots
 

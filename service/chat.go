@@ -657,6 +657,7 @@ func BuildHeaders(source http.Header, withHeader bool, customHeaders map[string]
 	header.Del("Authorization")
 	header.Del("X-Api-Key")
 	header.Del("X-Goog-Api-Key")
+	header.Del("X-LLMIO-Admin-Token")
 
 	for key, value := range customHeaders {
 		// 支持 {{...}} 占位符动态求值（如会话键）；字面量值行为不变

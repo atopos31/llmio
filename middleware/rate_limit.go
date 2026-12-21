@@ -208,7 +208,7 @@ func hasAuthFailureMarker(c *gin.Context) bool {
 
 func hasSubmittedCredential(c *gin.Context) bool {
 	if values := c.Request.Header.Values(AdminTokenHeader); len(values) > 0 {
-		return values[0] != ""
+		return hasNonEmptyHeaderValue(values)
 	}
 	parts := strings.SplitN(c.GetHeader("Authorization"), " ", 2)
 	return len(parts) == 2 && parts[0] == "Bearer" && parts[1] != ""

@@ -51,6 +51,13 @@ func Auth(token string) gin.HandlerFunc {
 		}
 
 		if values := c.Request.Header.Values(AdminTokenHeader); len(values) > 0 {
+			if len(values) > 1 {
+				if hasNonEmptyHeaderValue(values) {
+					markAuthFailure(c)
+				}
+				apiUnauthorized(c, "Invalid token")
+				return
+			}
 			tokenString := values[0]
 			if !secureTokenEqual(tokenString, token) {
 				if tokenString != "" {
@@ -85,6 +92,15 @@ func Auth(token string) gin.HandlerFunc {
 			return
 		}
 	}
+}
+
+func hasNonEmptyHeaderValue(values []string) bool {
+	for _, value := range values {
+		if value != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func apiUnauthorized(c *gin.Context, message string) {

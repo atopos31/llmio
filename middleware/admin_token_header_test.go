@@ -141,6 +141,37 @@ func TestAPIAdminTokenHeader(t *testing.T) {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
 	})
+
+	t.Run("多个同名专用头一律拒绝且带 WWW-Authenticate", func(t *testing.T) {
+		multiCases := []struct {
+			name   string
+			values []string
+		}{
+			{name: "合法在前非法在后", values: []string{token, "wrong"}},
+			{name: "空值在前非法在后", values: []string{"", "wrong"}},
+			{name: "两个相同合法值", values: []string{token, token}},
+			{name: "两个空值", values: []string{"", ""}},
+		}
+		for _, tc := range multiCases {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/api/ok", nil)
+				for _, v := range tc.values {
+					req.Header.Add(AdminTokenHeader, v)
+				}
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				if rec.Code != http.StatusUnauthorized {
+					t.Fatalf("status = %d, want 401 (body=%s)", rec.Code, rec.Body.String())
+				}
+				if got := rec.Header().Get("WWW-Authenticate"); got != `Bearer realm="llmio"` {
+					t.Fatalf("WWW-Authenticate = %q, want Bearer realm=\"llmio\"", got)
+				}
+				if body := decodeResponse(t, rec); body.Message != "Invalid token" {
+					t.Fatalf("message = %q, want Invalid token", body.Message)
+				}
+			})
+		}
+	})
 }
 
 func TestCorsAllowsAdminTokenHeader(t *testing.T) {
@@ -192,6 +223,10 @@ func TestCorsAllowsAdminTokenHeader(t *testing.T) {
 		}
 		if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
 			t.Fatalf("Access-Control-Allow-Credentials = %q, want empty", got)
+		}
+		exposeHeaders := rec.Header().Get("Access-Control-Expose-Headers")
+		if !strings.Contains(strings.ToLower(exposeHeaders), "retry-after") {
+			t.Fatalf("Access-Control-Expose-Headers = %q, missing Retry-After", exposeHeaders)
 		}
 	})
 }

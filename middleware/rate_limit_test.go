@@ -589,4 +589,46 @@ func TestAdminAuthRateLimit_DedicatedHeaderCounting(t *testing.T) {
 			t.Fatalf("empty dedicated message = %q, want Invalid token", body.Message)
 		}
 	})
+
+	t.Run("多个同名专用头含非空值时计入限流且超限返回 429", func(t *testing.T) {
+		doMulti := func(router *gin.Engine, values []string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, "/api/ok", nil)
+			req.RemoteAddr = "198.51.100.77:12345"
+			for _, v := range values {
+				req.Header.Add(AdminTokenHeader, v)
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			return rec
+		}
+
+		clock := newFakeLimiterClock(time.Unix(1_700_000_000, 0))
+		limiter := newAuthFailureLimiter(1, time.Minute, clock.Now)
+		router := newRateLimitTestRouter(adminAuthRateLimitMiddleware(limiter), "admin-token")
+
+		if rec := doMulti(router, []string{"", "wrong"}); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("first duplicate header: status = %d, want 401", rec.Code)
+		}
+		if rec := doMulti(router, []string{"", "wrong"}); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("second duplicate header: status = %d, want 429", rec.Code)
+		}
+		if rec := doMulti(router, []string{"admin-token", "wrong"}); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("duplicate with valid first after limit: status = %d, want 429", rec.Code)
+		}
+	})
+}
+
+func TestAuthFailureLimiter_CapsFailuresAtLimit(t *testing.T) {
+	clock := newFakeLimiterClock(time.Unix(1_700_000_000, 0))
+	limiter := newAuthFailureLimiter(3, time.Minute, clock.Now)
+
+	for range 20 {
+		limiter.recordFailure("198.51.100.99")
+	}
+	limiter.mu.Lock()
+	gotLen := len(limiter.entries["198.51.100.99"].failures)
+	limiter.mu.Unlock()
+	if gotLen != 3 {
+		t.Fatalf("len(failures) = %d, want capped at limit 3", gotLen)
+	}
 }

@@ -12,6 +12,7 @@ func Cors() gin.HandlerFunc {
 		AllowAllOrigins:  true,
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Length", "Content-Type", "Authorization", AdminTokenHeader},
+		ExposeHeaders:    []string{"Retry-After"},
 		AllowCredentials: false,
 		MaxAge:           12 * time.Hour,
 	})

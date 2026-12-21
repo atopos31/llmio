@@ -172,6 +172,69 @@ func TestProviderTestHandlerForwardsIncomingHeadersWhenEnabled(t *testing.T) {
 	}
 }
 
+func TestProviderTestHandlerStripsAdminTokenHeader(t *testing.T) {
+	const adminSecret = "console-admin-secret"
+	recorder := &upstreamRecorder{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorder.record(r.Header)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer upstream.Close()
+
+	setupTestHandlerDB(t, consts.StyleOpenAI,
+		fmt.Sprintf(`{"base_url":%q,"api_key":"sk-provider"}`, upstream.URL), "", nil, true)
+
+	c, w := testCtx(t, "1")
+	c.Request.Header.Set("X-LLMIO-Admin-Token", adminSecret)
+	ProviderTestHandler(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("状态码 = %d，响应 = %s", w.Code, w.Body.String())
+	}
+	got := recorder.first(t)
+	if leaked := got.Get("X-LLMIO-Admin-Token"); leaked != "" {
+		t.Fatalf("ProviderTestHandler leaked X-LLMIO-Admin-Token=%q to upstream", leaked)
+	}
+	if v := got.Get("X-From-Client"); v != "1" {
+		t.Errorf("X-From-Client = %q, want 1", v)
+	}
+}
+
+func TestTestReactHandlerStripsAdminTokenHeader(t *testing.T) {
+	const adminSecret = "console-admin-secret"
+	recorder := &upstreamRecorder{}
+	seen := make(chan struct{}, 64)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorder.record(r.Header)
+		seen <- struct{}{}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, sseChunk("test-model"))
+	}))
+	defer upstream.Close()
+
+	setupTestHandlerDB(t, consts.StyleOpenAI,
+		fmt.Sprintf(`{"base_url":%q,"api_key":"sk-provider"}`, upstream.URL), "", nil, true)
+
+	c, _ := testCtx(t, "1")
+	c.Request.Header.Set("X-LLMIO-Admin-Token", adminSecret)
+	TestReactHandler(c)
+
+	select {
+	case <-seen:
+	case <-time.After(5 * time.Second):
+		t.Fatal("上游在 5 秒内没有收到能力测试的请求")
+	}
+
+	got := recorder.first(t)
+	if leaked := got.Get("X-LLMIO-Admin-Token"); leaked != "" {
+		t.Fatalf("TestReactHandler leaked X-LLMIO-Admin-Token=%q to upstream", leaked)
+	}
+	if v := got.Get("X-From-Client"); v != "1" {
+		t.Errorf("X-From-Client = %q, want 1", v)
+	}
+}
+
 // sseChunk 一个"没有工具调用"的完整流：能力测试因此走完检查并报工具调用次数异常。
 // 这里要的不是它的结论，而是它发出去的那个请求长什么样。
 func sseChunk(model string) string {

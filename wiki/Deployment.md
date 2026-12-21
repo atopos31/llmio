@@ -306,8 +306,8 @@ docker compose start
 2. 不要把 `7070` 直接暴露到公网；通过反向代理提供 TLS。
 3. 如需分离控制台与推理凭据，设置 `LLMIO_ALLOW_ADMIN_TOKEN_INFERENCE=false`，并为推理客户端创建独立的 AuthKey。不要创建与 `TOKEN` 同值的 AuthKey。
 4. 为不同客户端创建独立的 AuthKey，按模型限制权限，并设置有效期。
-4. 定期轮换 `TOKEN` 与上游 API Key。
-5. 保护 `./db` 目录：数据库和配额配置中包含上游凭据。
-6. 不需要 IO 记录时保持关闭，减少敏感请求正文的落盘。
-7. 反向代理若记录请求头，对 `X-LLMIO-Admin-Token` 与 `Authorization` 脱敏；不要将 `7070` 直接暴露到公网。
-8. 控制台令牌保存在 `localStorage`，需防范 XSS；专用头不提供 XSS 防护。CORS 不是鉴权边界。
+5. 定期轮换 `TOKEN` 与上游 API Key。
+6. 保护 `./db` 目录：数据库和配额配置中包含上游凭据。
+7. 不需要 IO 记录时保持关闭，减少敏感请求正文的落盘。
+8. 反向代理若记录请求头，对 `X-LLMIO-Admin-Token` 与 `Authorization` 脱敏；不要将 `7070` 直接暴露到公网。
+9. 控制台令牌保存在 `localStorage`，需防范 XSS；专用头不提供 XSS 防护。CORS 不是鉴权边界。

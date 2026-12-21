@@ -57,6 +57,7 @@ func TestLoadAllowAdminTokenInference(t *testing.T) {
 		{"0", stringPtr("0"), false, false},
 		{"显式空值按关闭并记录错误", stringPtr(""), false, true},
 		{"无法解析的值按关闭并记录错误", stringPtr("yes"), false, true},
+		{"误填敏感值不回显原文", stringPtr("secret-token-value"), false, true},
 		{"数字 2 无法解析", stringPtr("2"), false, true},
 		{"空白无法解析", stringPtr(" "), false, true},
 	}
@@ -76,14 +77,17 @@ func TestLoadAllowAdminTokenInference(t *testing.T) {
 				if !strings.Contains(output, EnvAllowAdminTokenInference) {
 					t.Errorf("错误日志缺少变量名：%q", output)
 				}
-				if tc.value != nil && *tc.value != "" && !strings.Contains(output, *tc.value) {
-					t.Errorf("错误日志缺少原始值 %q：%q", *tc.value, output)
+				if tc.value != nil && len(*tc.value) > 1 && strings.Contains(output, *tc.value) {
+					t.Errorf("错误日志不应回显原始值 %q：%q", *tc.value, output)
+				}
+				if strings.Contains(output, "value=") || strings.Contains(output, "error=") {
+					t.Errorf("错误日志不应包含原始值或 ParseBool 原文 error：%q", output)
 				}
 				if !strings.Contains(output, "effective=false") {
 					t.Errorf("错误日志缺少生效值：%q", output)
 				}
-				if !strings.Contains(output, "value=") {
-					t.Errorf("错误日志缺少原始值字段：%q", output)
+				if !strings.Contains(output, "value_length=") {
+					t.Errorf("错误日志缺少长度字段：%q", output)
 				}
 			} else if output != "" {
 				t.Errorf("合法配置不应记录错误日志：%q", output)

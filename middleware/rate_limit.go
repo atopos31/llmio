@@ -189,6 +189,9 @@ func (l *authFailureLimiter) recordFailure(identity string) {
 	entry.lastSeen = now
 	l.pruneLocked(entry, now)
 	entry.failures = append(entry.failures, now)
+	if len(entry.failures) > l.limit {
+		entry.failures = entry.failures[len(entry.failures)-l.limit:]
+	}
 }
 
 // markAuthFailure 由 Auth 在凭据非空且比较失败的 401 上设置。
@@ -208,7 +211,7 @@ func hasAuthFailureMarker(c *gin.Context) bool {
 
 func hasSubmittedCredential(c *gin.Context) bool {
 	if values := c.Request.Header.Values(AdminTokenHeader); len(values) > 0 {
-		return values[0] != ""
+		return hasNonEmptyHeaderValue(values)
 	}
 	parts := strings.SplitN(c.GetHeader("Authorization"), " ", 2)
 	return len(parts) == 2 && parts[0] == "Bearer" && parts[1] != ""

@@ -87,6 +87,41 @@ func TestBuildHeadersStripsAcceptEncoding(t *testing.T) {
 	})
 }
 
+func TestBuildHeadersStripsAdminTokenHeader(t *testing.T) {
+	src := http.Header{}
+	src.Set("Authorization", "Bearer client-token")
+	src.Set("X-Api-Key", "anthropic-token")
+	src.Set("X-Goog-Api-Key", "gemini-token")
+	src.Set("x-llmio-admin-token", "console-admin-secret")
+	src.Set("X-Trace", "keep-me")
+
+	t.Run("透传模式下剔除管理令牌专用头", func(t *testing.T) {
+		header := BuildHeaders(src, true, nil, false, HeaderVars{})
+		for _, name := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "X-LLMIO-Admin-Token"} {
+			if got := header.Get(name); got != "" {
+				t.Errorf("%s = %q, want empty", name, got)
+			}
+		}
+		if got := header.Get("X-Trace"); got != "keep-me" {
+			t.Errorf("X-Trace = %q, want keep-me", got)
+		}
+	})
+
+	t.Run("非透传模式下不包含管理令牌专用头", func(t *testing.T) {
+		header := BuildHeaders(src, false, nil, false, HeaderVars{})
+		if got := header.Get("X-LLMIO-Admin-Token"); got != "" {
+			t.Errorf("X-LLMIO-Admin-Token = %q, want empty", got)
+		}
+	})
+
+	t.Run("自定义头无法重新引入管理令牌专用头", func(t *testing.T) {
+		header := BuildHeaders(src, true, map[string]string{"X-LLMIO-Admin-Token": "reintroduced"}, false, HeaderVars{})
+		if got := header.Get("X-LLMIO-Admin-Token"); got != "" {
+			t.Errorf("X-LLMIO-Admin-Token = %q, want empty even when set via customer headers", got)
+		}
+	})
+}
+
 // 端到端复现：mock 一个按 Accept-Encoding 返回 gzip 的上游（真实网关/CDN 的常见行为），
 // 验证 BuildHeaders → Transport → ProcesserOpenAI 全链路拿到的是明文 JSON 且 usage 可解析。
 func TestBuildHeadersKeepsGzipResponseReadable(t *testing.T) {

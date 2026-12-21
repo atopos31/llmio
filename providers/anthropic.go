@@ -19,6 +19,17 @@ type Anthropic struct {
 	Proxy   string `json:"-"`
 }
 
+func cloneAndSanitizeUpstreamHeaders(header http.Header) http.Header {
+	// 克隆并剔除客户端鉴权与管理令牌专用头，避免修改调用方原始 Header 或向上游泄露凭据。
+	cloned := header.Clone()
+	cloned.Del("Authorization")
+	cloned.Del("X-Api-Key")
+	cloned.Del("X-Goog-Api-Key")
+	cloned.Del("X-LLMIO-Admin-Token")
+	cloned.Del("Accept-Encoding")
+	return cloned
+}
+
 func (a *Anthropic) BuildReq(ctx context.Context, header http.Header, model string, rawBody []byte) (*http.Request, error) {
 	body, err := sjson.SetBytes(rawBody, "model", model)
 	if err != nil {
@@ -29,7 +40,7 @@ func (a *Anthropic) BuildReq(ctx context.Context, header http.Header, model stri
 		return nil, err
 	}
 	if header != nil {
-		req.Header = header
+		req.Header = cloneAndSanitizeUpstreamHeaders(header)
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("x-api-key", a.APIKey)
@@ -89,7 +100,7 @@ func (a *Anthropic) BuildCountTokensReq(ctx context.Context, header http.Header,
 		return nil, err
 	}
 	if header != nil {
-		req.Header = header
+		req.Header = cloneAndSanitizeUpstreamHeaders(header)
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("x-api-key", a.APIKey)

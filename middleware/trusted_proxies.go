@@ -43,12 +43,13 @@ func LoadTrustedProxies() []string {
 			return invalidTrustedProxies(raw, "empty entry")
 		}
 		if strings.Contains(proxy, "/") {
-			ip, network, err := net.ParseCIDR(proxy)
-			if err != nil || ip == nil || network == nil {
+			prefix, err := netip.ParsePrefix(proxy)
+			if err != nil {
 				return invalidTrustedProxies(raw, "invalid CIDR: "+proxy)
 			}
-			ones, bits := network.Mask.Size()
-			if bits == 0 || ones == 0 {
+			ones := prefix.Bits()
+			// 拒绝 0.0.0.0/0、::/0 以及等效于全 IPv4 的 IPv4-mapped IPv6 CIDR（如 ::ffff:0.0.0.0/96）。
+			if ones == 0 || (prefix.Addr().Is4In6() && ones <= 96) {
 				return invalidTrustedProxies(raw, "all-address CIDR is not allowed: "+proxy)
 			}
 		} else if net.ParseIP(proxy) == nil {

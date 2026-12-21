@@ -84,6 +84,7 @@ func main() {
 	router.Use(gin.Logger(), gin.Recovery())
 	if err := router.SetTrustedProxies(trustedProxies); err != nil {
 		slog.Error("failed to apply trusted proxies, disabling forwarded headers", "error", err)
+		trustedProxies = nil
 		if disableErr := router.SetTrustedProxies(nil); disableErr != nil {
 			slog.Error("failed to disable trusted proxies", "error", disableErr)
 		}
@@ -102,7 +103,7 @@ func main() {
 	token := env.GetWithDefault("TOKEN", "")
 	allowAdminTokenInference := middleware.LoadAllowAdminTokenInference()
 	if token == "" {
-		slog.Warn("TOKEN is not set; management API and inference endpoints are unauthenticated, R1 and R2 protections are inactive")
+		slog.Warn("TOKEN is not set; management API and inference endpoints are unauthenticated, admin token isolation and /api failed-auth rate limit are inactive")
 	} else {
 		service.WarnIfAdminTokenRegisteredAsAuthKey(context.Background(), token)
 	}

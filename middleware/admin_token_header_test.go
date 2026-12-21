@@ -224,5 +224,9 @@ func TestCorsAllowsAdminTokenHeader(t *testing.T) {
 		if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
 			t.Fatalf("Access-Control-Allow-Credentials = %q, want empty", got)
 		}
+		exposeHeaders := rec.Header().Get("Access-Control-Expose-Headers")
+		if !strings.Contains(strings.ToLower(exposeHeaders), "retry-after") {
+			t.Fatalf("Access-Control-Expose-Headers = %q, missing Retry-After", exposeHeaders)
+		}
 	})
 }

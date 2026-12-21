@@ -20,11 +20,12 @@ func LoadAllowAdminTokenInference() bool {
 	}
 	value, err := strconv.ParseBool(raw)
 	if err != nil {
+		// 不记录 raw 与 ParseBool 返回的 error（strconv.ParseBool 的报错原文包含输入值），
+		// 避免运维误把 TOKEN 或 API Key 粘贴到该变量时明文落盘。
 		slog.Error("invalid boolean environment variable, using safe default",
 			"variable", EnvAllowAdminTokenInference,
-			"value", raw,
-			"effective", false,
-			"error", err)
+			"value_length", len(raw),
+			"effective", false)
 		return false
 	}
 	return value

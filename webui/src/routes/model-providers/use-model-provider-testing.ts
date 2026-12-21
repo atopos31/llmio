@@ -85,11 +85,33 @@ export const useModelProviderTesting = () => {
         headers: adminAuthHeaders(),
         signal: controller.signal,
         async onopen(response) {
+          if (response.status === 401) {
+            window.location.href = "/login";
+            const message = "Unauthorized";
+            setReactTestResult((prev) => ({
+              ...prev,
+              loading: false,
+              error: message,
+              success: false,
+            }));
+            throw new Error(message);
+          }
           if (response.status === 429) {
             const seconds = getRetryAfterSeconds(response);
             const message = seconds
               ? `请求过于频繁，请在 ${seconds} 秒后重试`
               : "请求过于频繁，请稍后重试";
+            setReactTestResult((prev) => ({
+              ...prev,
+              loading: false,
+              error: message,
+              success: false,
+            }));
+            throw new Error(message);
+          }
+          const contentType = response.headers.get("content-type") ?? "";
+          if (!response.ok || !contentType.startsWith("text/event-stream")) {
+            const message = `测试失败: HTTP ${response.status}`;
             setReactTestResult((prev) => ({
               ...prev,
               loading: false,

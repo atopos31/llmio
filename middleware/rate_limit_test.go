@@ -617,3 +617,18 @@ func TestAdminAuthRateLimit_DedicatedHeaderCounting(t *testing.T) {
 		}
 	})
 }
+
+func TestAuthFailureLimiter_CapsFailuresAtLimit(t *testing.T) {
+	clock := newFakeLimiterClock(time.Unix(1_700_000_000, 0))
+	limiter := newAuthFailureLimiter(3, time.Minute, clock.Now)
+
+	for range 20 {
+		limiter.recordFailure("198.51.100.99")
+	}
+	limiter.mu.Lock()
+	gotLen := len(limiter.entries["198.51.100.99"].failures)
+	limiter.mu.Unlock()
+	if gotLen != 3 {
+		t.Fatalf("len(failures) = %d, want capped at limit 3", gotLen)
+	}
+}

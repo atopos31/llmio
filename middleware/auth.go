@@ -164,7 +164,7 @@ func AuthGemini(config AuthConfig) gin.HandlerFunc {
 
 func checkAuthKey(c *gin.Context, key string, config AuthConfig) {
 	ctx := c.Request.Context()
-	// 系统中未配置Token 时允许访问所有模型（R1/R2 在此模式下不提供保护）
+	// 系统中未配置 Token 时允许访问所有模型（管理令牌隔离与失败限流均不生效）
 	if config.AdminToken == "" {
 		setAllowAllModels(c)
 		return

@@ -92,10 +92,12 @@ describe("useModelProviderTesting · SSE 测试", () => {
     expect(result.current.reactTestResult.error).toBe("请求过于频繁，请稍后重试")
   })
 
-  it("onopen 收到 200 时不设置错误", async () => {
+  it("onopen 收到 200 SSE 时不设置错误", async () => {
     localStorage.setItem("authToken", "sse-token")
     fetchEventSourceMock.mockImplementation(async (_input: string, init: FetchEventSourceInit) => {
-      await init.onopen?.(new Response("", { status: 200 }))
+      await init.onopen?.(
+        new Response("", { status: 200, headers: { "Content-Type": "text/event-stream" } })
+      )
     })
     const result = setupReactTest()
 
@@ -104,5 +106,61 @@ describe("useModelProviderTesting · SSE 测试", () => {
     })
 
     expect(result.current.reactTestResult.error).toBeNull()
+  })
+
+  it("onopen 收到 401 时跳转登录页并报错", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const originalLocation = window.location
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...originalLocation, href: "/model-providers" },
+    })
+    try {
+      localStorage.setItem("authToken", "expired-token")
+      fetchEventSourceMock.mockImplementation(async (_input: string, init: FetchEventSourceInit) => {
+        await init.onopen?.(new Response("", { status: 401 }))
+      })
+      const result = setupReactTest()
+
+      await act(async () => {
+        await result.current.executeTest()
+      })
+
+      expect(window.location.href).toBe("/login")
+      expect(result.current.reactTestResult.loading).toBe(false)
+      expect(result.current.reactTestResult.success).toBe(false)
+      expect(result.current.reactTestResult.error).toBe("Unauthorized")
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      })
+    }
+  })
+
+  it("onopen 收到 500 或非 SSE 响应时设置错误而非静默吞掉", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    localStorage.setItem("authToken", "sse-token")
+
+    fetchEventSourceMock.mockImplementationOnce(async (_input: string, init: FetchEventSourceInit) => {
+      await init.onopen?.(new Response("boom", { status: 500, headers: { "Content-Type": "application/json" } }))
+    })
+    const result = setupReactTest()
+    await act(async () => {
+      await result.current.executeTest()
+    })
+    expect(result.current.reactTestResult.loading).toBe(false)
+    expect(result.current.reactTestResult.success).toBe(false)
+    expect(result.current.reactTestResult.error).toBe("测试失败: HTTP 500")
+
+    fetchEventSourceMock.mockImplementationOnce(async (_input: string, init: FetchEventSourceInit) => {
+      await init.onopen?.(new Response("<html>error</html>", { status: 200, headers: { "Content-Type": "text/html" } }))
+    })
+    await act(async () => {
+      await result.current.executeTest()
+    })
+    expect(result.current.reactTestResult.loading).toBe(false)
+    expect(result.current.reactTestResult.success).toBe(false)
+    expect(result.current.reactTestResult.error).toBe("测试失败: HTTP 200")
   })
 })

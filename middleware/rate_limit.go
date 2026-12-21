@@ -189,6 +189,9 @@ func (l *authFailureLimiter) recordFailure(identity string) {
 	entry.lastSeen = now
 	l.pruneLocked(entry, now)
 	entry.failures = append(entry.failures, now)
+	if len(entry.failures) > l.limit {
+		entry.failures = entry.failures[len(entry.failures)-l.limit:]
+	}
 }
 
 // markAuthFailure 由 Auth 在凭据非空且比较失败的 401 上设置。

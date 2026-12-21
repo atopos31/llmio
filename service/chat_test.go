@@ -113,6 +113,13 @@ func TestBuildHeadersStripsAdminTokenHeader(t *testing.T) {
 			t.Errorf("X-LLMIO-Admin-Token = %q, want empty", got)
 		}
 	})
+
+	t.Run("自定义头无法重新引入管理令牌专用头", func(t *testing.T) {
+		header := BuildHeaders(src, true, map[string]string{"X-LLMIO-Admin-Token": "reintroduced"}, false, HeaderVars{})
+		if got := header.Get("X-LLMIO-Admin-Token"); got != "" {
+			t.Errorf("X-LLMIO-Admin-Token = %q, want empty even when set via customer headers", got)
+		}
+	})
 }
 
 // 端到端复现：mock 一个按 Accept-Encoding 返回 gzip 的上游（真实网关/CDN 的常见行为），
